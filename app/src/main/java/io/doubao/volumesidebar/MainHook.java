@@ -20,7 +20,7 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  * VolumeSidebar 入口。
  *
  * 主策略（默认开启）：
- *   Hook 手机管家进程的 WindowManagerGlobal#addView，
+ *   Hook 宿主进程的 WindowManagerGlobal#addView，
  *   放行侧边栏“触发条”窗口，拦截侧边栏“面板”窗口，
  *   拦截的同时调用 AudioManager 呼出系统原声音量面板。
  *
@@ -29,9 +29,14 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
  */
 public class MainHook implements IXposedHookLoadPackage {
     private static final String TARGET_PKG = "com.miui.securitycenter";
-    // HyperOS 4 侧边栏手势由系统桌面处理，面板窗口仍归手机管家；
-    // 两个进程都注入，兜底覆盖面板窗口宿主变化的情况
-    private static final String LAUNCHER_PKG = "com.miui.home";
+    // HyperOS 4 侧边栏手势由系统桌面处理，面板窗口可能归手机管家 / SystemUI / SystemUI 插件；
+    // 全部注入，兜底覆盖面板窗口宿主变化的情况
+    private static final String[] HOST_PKGS = {
+            "com.miui.securitycenter",
+            "com.miui.home",
+            "com.android.systemui",
+            "miui.systemui.plugin"
+    };
     private static volatile Context appContext;
 
     @Override
@@ -55,8 +60,11 @@ public class MainHook implements IXposedHookLoadPackage {
             return;
         }
 
-        if (!TARGET_PKG.equals(lpparam.packageName)
-                && !LAUNCHER_PKG.equals(lpparam.packageName)) return;
+        boolean isHost = false;
+        for (String p : HOST_PKGS) {
+            if (p.equals(lpparam.packageName)) { isHost = true; break; }
+        }
+        if (!isHost) return;
         Log.i("已注入宿主进程: " + lpparam.packageName + "/" + lpparam.processName);
 
         // 拿到 Application Context 后再初始化
@@ -69,6 +77,7 @@ public class MainHook implements IXposedHookLoadPackage {
                     protected void afterHookedMethod(MethodHookParam param) {
                         Application app = (Application) param.args[0];
                         appContext = app.getApplicationContext();
+                        Log.setContext(appContext);
                         Config.load();
                         HandleManager.register(appContext);
                         hookWindowAdd(lpparam.classLoader);
@@ -140,14 +149,14 @@ public class MainHook implements IXposedHookLoadPackage {
             return;
         }
 
-        // 双模式共存：只有“刚触摸过侧边条”才替换为音量面板；
-        // 侧滑停顿手势触发（无侧边条触摸记录）→ 放行原侧边栏
-        if (Config.coexist && !HandleManager.recentHandleTouch()) {
-            Log.i("放行原侧边栏（判定为手势触发）: title=" + title);
+        // 双模式共存：只有“刚点击过侧边条”才替换为音量面板；
+        // 侧滑停顿手势 / 拖动触发（无点击记录）→ 放行原侧边栏
+        if (Config.coexist && !HandleManager.recentTap()) {
+            Log.i("放行原侧边栏（非侧边条点击触发）: title=" + title);
             return;
         }
 
-        Log.i("拦截侧边栏面板（判定为侧边条触发）: title=" + title + " view=" + cls);
+        Log.i("拦截侧边栏面板（判定为侧边条点击）: title=" + title + " view=" + cls);
         Context ctx = appContext != null ? appContext : view.getContext();
         VolumePanel.show(ctx);
         SidebarControl.tryDismiss();

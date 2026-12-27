@@ -19,13 +19,13 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
 /**
  * VolumeSidebar 入口。
  *
- * 主策略（默认开启）：
- *   Hook 宿主进程的 WindowManagerGlobal#addView，
- *   放行侧边栏“触发条”窗口，拦截侧边栏“面板”窗口，
- *   拦截的同时调用 AudioManager 呼出系统原声音量面板。
+ * 主路径（v1.3）：手机管家主进程自绘侧边条（OwnHandle），
+ * 点击直接呼出原生媒体音量面板，不依赖原生侧边条窗口。
  *
- * 备用策略（默认关闭）：
- *   扫描 dex 中类名含 sidebar 的类，直接替换其 show 系列方法。
+ * 补充路径：Hook 宿主进程的 WindowManagerGlobal#addView，
+ * 放行侧边栏“触发条”窗口，拦截“面板”窗口并换成音量面板。
+ *
+ * 备用策略（默认关闭）：扫描 dex 中类名含 sidebar 的类，替换 show 系列方法。
  */
 public class MainHook implements IXposedHookLoadPackage {
     private static final String TARGET_PKG = "com.miui.securitycenter";
@@ -80,6 +80,11 @@ public class MainHook implements IXposedHookLoadPackage {
                         Log.setContext(appContext);
                         Config.load();
                         HandleManager.register(appContext);
+                        // 手机管家主进程：自绘侧边条（不依赖原生侧边条窗口）
+                        if (TARGET_PKG.equals(lpparam.packageName)
+                                && lpparam.packageName.equals(lpparam.processName)) {
+                            OwnHandle.init(appContext);
+                        }
                         hookWindowAdd(lpparam.classLoader);
                         if (Config.hookShowMethods) {
                             scanAndHookSidebarClasses(app, lpparam.classLoader);
@@ -91,7 +96,7 @@ public class MainHook implements IXposedHookLoadPackage {
                 });
     }
 
-    /* ---------------- 主策略：窗口拦截 ---------------- */
+    /* ---------------- 补充路径：窗口拦截 ---------------- */
 
     private void hookWindowAdd(ClassLoader cl) {
         try {
@@ -136,7 +141,7 @@ public class MainHook implements IXposedHookLoadPackage {
                 || Config.containsAny(cls, Config.blockKeywords);
         if (!isSidebar) return;
 
-        // 触发条 / 手势指示条：放行并跟踪（显隐开关 + 触摸记录）
+        // 触发条 / 手势指示条：放行并跟踪（显隐开关 + 点击记录）
         if (Config.containsAny(title, Config.allowKeywords)
                 || Config.containsAny(cls, Config.allowKeywords)) {
             HandleManager.onHandleAdded(view);

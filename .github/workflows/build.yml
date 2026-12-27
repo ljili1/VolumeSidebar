@@ -19,8 +19,8 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      # ubuntu-latest 镜像已预装 Android SDK 并接受许可，
+      # 缺失的 platform 由 AGP 自动下载，无需额外 setup-android
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4

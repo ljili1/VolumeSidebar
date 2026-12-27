@@ -11,7 +11,7 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="保留原生侧边栏触发条，把呼出的侧边栏面板替换为系统原声音量面板" />
+            android:value="点击侧边条弹出原声音量面板；侧滑停顿仍出原侧边栏" />
         <meta-data
             android:name="xposedminversion"
             android:value="82" />
@@ -19,14 +19,34 @@
             android:name="xposedscope"
             android:resource="@array/xposed_scope" />
 
+        <!-- 设置页：默认无桌面图标。
+             打开方式：拨号 *#*#865863#*#* / adb am start / 模块内开关恢复图标 -->
         <activity
             android:name=".MainActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SECRET_CODE" />
+                <data
+                    android:scheme="android_secret_code"
+                    android:host="865863" />
             </intent-filter>
         </activity>
+
+        <!-- 桌面图标别名：默认禁用，模块内「显示桌面图标」开关控制 -->
+        <activity-alias
+            android:name=".Launcher"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
     </application>
 
 </manifest>

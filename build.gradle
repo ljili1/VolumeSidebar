@@ -1,0 +1,4 @@
+plugins {
+    // AGP 8.9.2：支持 compileSdk 36，配套 Gradle 8.11.1（CI 已固定）
+    id 'com.android.application' version '8.9.2' apply false
+}

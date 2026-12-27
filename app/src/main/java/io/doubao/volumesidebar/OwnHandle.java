@@ -1,9 +1,11 @@
 package io.doubao.volumesidebar;
 
 import android.content.BroadcastReceiver;
+import android.content.ComponentCallbacks;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.res.Configuration;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
@@ -18,7 +20,7 @@ import android.widget.FrameLayout;
  * 模块自绘侧边条。
  * 系统设为「侧滑停顿」模式时原生侧边条窗口不创建，
  * 因此模块开启时自行在手机管家进程添加一根边缘小条：
- * 点击 → 呼出媒体音量面板；可拖动（松手自动贴边）；
+ * 点击 → 呼出媒体音量面板；可拖动（松手自动贴边）；横屏自动隐藏；
  * 模块关闭 / 隐藏开关关闭 → 小条消失，系统交互零影响。
  */
 public final class OwnHandle {
@@ -39,6 +41,16 @@ public final class OwnHandle {
         if (appCtx != null) return;
         appCtx = ctx.getApplicationContext();
         registerConfigReceiver();
+        // 横竖屏切换时自动显隐（横屏隐藏，默认行为，无开关）
+        appCtx.registerComponentCallbacks(new ComponentCallbacks() {
+            @Override
+            public void onConfigurationChanged(Configuration newConfig) {
+                update();
+            }
+
+            @Override
+            public void onLowMemory() {}
+        });
         update();
     }
 
@@ -64,11 +76,13 @@ public final class OwnHandle {
         Log.i("配置广播已注册");
     }
 
-    /** 按当前配置显示/隐藏自绘侧边条（未初始化的进程为空操作） */
+    /** 按当前配置显示/隐藏自绘侧边条；横屏时始终隐藏 */
     public static void update() {
         if (appCtx == null) return;
         MAIN.post(() -> {
-            boolean want = Config.enabled && Config.showHandle;
+            boolean portrait = appCtx.getResources().getConfiguration().orientation
+                    == Configuration.ORIENTATION_PORTRAIT;
+            boolean want = Config.enabled && Config.showHandle && portrait;
             if (want) {
                 ensureAdded();
                 if (root != null) root.setVisibility(View.VISIBLE);

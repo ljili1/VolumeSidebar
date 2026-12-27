@@ -21,7 +21,8 @@ import de.robv.android.xposed.XposedHelpers;
  * 1) 原生点击判定（双模式核心）：Hook 侧边条的原生 click 事件，
  *    点击由系统自身逻辑判定，模块不自定义手势；
  *    侧滑停顿 / 拖动不产生 click → 放行原侧边栏；
- * 2) 显隐与配置广播：模块 App 开关即时生效，无需重启宿主。
+ * 2) 显隐与配置广播：模块 App 开关即时生效，无需重启宿主；
+ *    同步驱动自绘侧边条（OwnHandle）显隐。
  */
 public final class HandleManager {
     public static final String ACTION = "io.doubao.volumesidebar.SET_HANDLE";
@@ -105,6 +106,7 @@ public final class HandleManager {
             public void onReceive(Context context, Intent intent) {
                 if (ACTION.equals(intent.getAction())) {
                     applyAll(intent.getBooleanExtra(EXTRA_SHOW, true));
+                    OwnHandle.update();
                     return;
                 }
                 // SET_CONFIG：开关即时生效
@@ -119,6 +121,7 @@ public final class HandleManager {
                 }
                 Log.i("配置已即时更新: enabled=" + Config.enabled
                         + " coexist=" + Config.coexist + " showHandle=" + Config.showHandle);
+                OwnHandle.update();
             }
         };
         IntentFilter filter = new IntentFilter(ACTION);

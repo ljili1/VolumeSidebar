@@ -79,18 +79,16 @@ public class MainActivity extends Activity {
         root.addView(makeConfigSwitch("显示侧边条（即时生效）", prefs, "show_handle", true));
         root.addView(makeIconSwitch());
         root.addView(makeConfigSwitch("记录悬浮窗日志（校准用，重启宿主生效）", prefs, "log_windows", true));
-        root.addView(makeConfigSwitch("备用策略：替换侧边栏类 show 方法（重启宿主生效）", prefs, "hook_show_methods", false));
+        root.addView(makeConfigSwitch("备用策略：替换侧边栏类 show 方法（请保持关闭）", prefs, "hook_show_methods", false));
 
         Button test = new Button(this);
-        test.setText("测试呼出音量面板（不依赖模块激活）");
+        test.setText("测试呼出媒体音量面板（不依赖模块激活）");
         test.setOnClickListener(v -> {
             try {
                 AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-                int stream = am.isMusicActive()
-                        ? AudioManager.STREAM_MUSIC : AudioManager.STREAM_RING;
-                am.adjustStreamVolume(stream, AudioManager.ADJUST_SAME,
-                        AudioManager.FLAG_SHOW_UI);
-                toast("已请求系统音量面板");
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                        AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI);
+                toast("已请求媒体音量面板");
             } catch (Throwable t) {
                 toast("调用失败: " + t);
             }
@@ -119,15 +117,16 @@ public class MainActivity extends Activity {
         TextView help = new TextView(this);
         help.setText("\n使用说明\n" +
                 "1. LSPosed 启用模块，作用域勾选：手机管家、系统桌面、系统界面、系统界面插件、本应用，然后重启这些作用域。\n" +
-                "2. 系统侧边栏保持「侧滑停顿呼出」；模块开启时侧边条自动显示。\n" +
-                "3. 点击侧边条 → 原声音量面板；侧滑停顿 → 原侧边栏工具箱。\n" +
-                "4. 模块总开关关闭 → 完全恢复系统原逻辑（点击侧边条出工具箱）。\n\n" +
+                "2. 系统侧边栏保持「侧滑停顿呼出」；模块开启时自动在屏幕边缘显示一根模块自绘侧边条（可拖动，松手自动贴边）。\n" +
+                "3. 点击自绘侧边条 → 原生媒体音量面板；侧滑停顿 → 原侧边栏工具箱。\n" +
+                "4. 模块总开关关闭 → 自绘侧边条消失，完全恢复系统原逻辑。\n" +
+                "5. 「备用策略」请保持关闭：它会把所有侧边栏呼出都换成音量面板，破坏双模式。\n\n" +
                 "本页面默认无桌面图标，打开方式：\n" +
                 "· LSPosed → 模块 → 点击 VolumeSidebar 进入\n" +
                 "· adb shell am start -n io.doubao.volumesidebar/.MainActivity\n" +
                 "· 或打开上方「显示桌面图标」开关\n\n" +
                 "无反应时看下方日志：有「已注入宿主进程」说明模块已加载；\n" +
-                "操作侧边条后按 addView 日志校准 block/allow 关键字（见 README）。");
+                "有「已添加模块自绘侧边条」说明小条已创建。");
         help.setTextSize(13);
         root.addView(help);
 

@@ -19,20 +19,15 @@
             android:name="xposedscope"
             android:resource="@array/xposed_scope" />
 
-        <!-- 设置页：默认无桌面图标。
-             打开方式：拨号 *#*#865863#*#* / adb am start / 模块内开关恢复图标 -->
+        <!-- 设置页：默认无桌面图标，从 LSPosed 模块列表点击本模块进入。
+             MAIN + INFO：不出现在桌面，但 getLaunchIntentForPackage 可解析 -->
         <activity
             android:name=".MainActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.DEFAULT" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.provider.Telephony.SECRET_CODE" />
-                <data
-                    android:scheme="android_secret_code"
-                    android:host="865863" />
+                <category android:name="android.intent.category.INFO" />
             </intent-filter>
         </activity>
 

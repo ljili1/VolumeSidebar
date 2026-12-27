@@ -4,7 +4,7 @@ import android.content.Context;
 import android.media.AudioManager;
 
 /**
- * 呼出系统原声音量面板。
+ * 呼出系统原声音量面板（固定媒体通道）。
  * ADJUST_SAME + FLAG_SHOW_UI：只弹面板、不改变当前音量，
  * 效果与按一次物理音量键完全一致（由 SystemUI 渲染原生音量条）。
  */
@@ -26,11 +26,10 @@ public final class VolumePanel {
         try {
             AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
             if (am == null) return;
-            int stream = am.isMusicActive()
-                    ? AudioManager.STREAM_MUSIC
-                    : AudioManager.STREAM_RING;
+            // 固定媒体音量通道
+            int stream = AudioManager.STREAM_MUSIC;
             am.adjustStreamVolume(stream, AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI);
-            Log.i("已呼出原生音量面板 stream=" + stream);
+            Log.i("已呼出原生媒体音量面板");
         } catch (Throwable t) {
             Log.e("呼出音量面板失败", t);
         }

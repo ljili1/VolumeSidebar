@@ -1,6 +1,9 @@
 package io.doubao.volumesidebar;
 
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
@@ -19,6 +22,8 @@ import android.widget.FrameLayout;
  * 模块关闭 / 隐藏开关关闭 → 小条消失，系统交互零影响。
  */
 public final class OwnHandle {
+    public static final String ACTION_CONFIG = "io.doubao.volumesidebar.SET_CONFIG";
+
     private static Context appCtx;
     private static WindowManager wm;
     private static FrameLayout root;
@@ -33,7 +38,30 @@ public final class OwnHandle {
     public static void init(Context ctx) {
         if (appCtx != null) return;
         appCtx = ctx.getApplicationContext();
+        registerConfigReceiver();
         update();
+    }
+
+    /** 接收设置页开关广播，即时生效 */
+    private static void registerConfigReceiver() {
+        BroadcastReceiver receiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                if (intent.hasExtra("enabled")) {
+                    Config.enabled = intent.getBooleanExtra("enabled", true);
+                }
+                if (intent.hasExtra("show_handle")) {
+                    Config.showHandle = intent.getBooleanExtra("show_handle", true);
+                }
+                Log.i("配置已即时更新: enabled=" + Config.enabled
+                        + " showHandle=" + Config.showHandle);
+                update();
+            }
+        };
+        // minSdk 33：跨应用接收必须显式 EXPORTED
+        appCtx.registerReceiver(receiver, new IntentFilter(ACTION_CONFIG),
+                Context.RECEIVER_EXPORTED);
+        Log.i("配置广播已注册");
     }
 
     /** 按当前配置显示/隐藏自绘侧边条（未初始化的进程为空操作） */

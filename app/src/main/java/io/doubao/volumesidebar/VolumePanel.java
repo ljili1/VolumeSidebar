@@ -4,7 +4,7 @@ import android.content.Context;
 import android.media.AudioManager;
 
 /**
- * 呼出系统原声音量面板（固定媒体通道）。
+ * 呼出系统原声音量面板。
  * ADJUST_SAME + FLAG_SHOW_UI：只弹面板、不改变当前音量，
  * 效果与按一次物理音量键完全一致（由 SystemUI 渲染原生音量条）。
  */

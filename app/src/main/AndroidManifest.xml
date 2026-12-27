@@ -11,7 +11,7 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="点击侧边条弹出原声音量面板；侧滑停顿仍出原侧边栏" />
+            android:value="屏幕边缘自绘侧边条，点击呼出原生媒体音量面板" />
         <meta-data
             android:name="xposedminversion"
             android:value="82" />

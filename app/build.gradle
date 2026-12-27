@@ -2,6 +2,13 @@ plugins {
     id 'com.android.application'
 }
 
+// 固定签名：仓库内保存 base64 密钥库，构建时解码为 jks（本地与 CI 通用）
+def ksFile = rootProject.file("keystore/volumesidebar.jks")
+def ksB64 = rootProject.file("keystore/volumesidebar.jks.b64")
+if (!ksFile.exists() && ksB64.exists()) {
+    ksFile.bytes = ksB64.text.trim().decodeBase64()
+}
+
 android {
     namespace 'io.doubao.volumesidebar'
     compileSdk 36
@@ -10,13 +17,26 @@ android {
         applicationId "io.doubao.volumesidebar"
         minSdk 33          // HyperOS 1.0 = Android 13；OS4 = Android 17 可直接运行
         targetSdk 36
-        versionCode 4
-        versionName "1.3"
+        versionCode 5
+        versionName "1.4"
+    }
+
+    signingConfigs {
+        fixed {
+            storeFile ksFile
+            storePassword "volumesidebar"
+            keyAlias "volumesidebar"
+            keyPassword "volumesidebar"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig signingConfigs.fixed
+        }
         release {
             minifyEnabled false
+            signingConfig signingConfigs.fixed
         }
     }
 

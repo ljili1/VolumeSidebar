@@ -23,7 +23,7 @@ import android.widget.Toast;
  * 模块设置页（纯代码布局）。
  * - 开关通过 SET_CONFIG 广播即时生效；
  * - 内置日志页接收宿主进程广播，无需 adb 校准；
- * - 默认隐藏桌面图标，可在此恢复。
+ * - 默认隐藏桌面图标，从 LSPosed 模块列表进入，可在此恢复图标。
  */
 public class MainActivity extends Activity {
     private static final String ALIAS = "io.doubao.volumesidebar.Launcher";
@@ -123,7 +123,7 @@ public class MainActivity extends Activity {
                 "3. 点击侧边条 → 原声音量面板；侧滑停顿 → 原侧边栏工具箱。\n" +
                 "4. 模块总开关关闭 → 完全恢复系统原逻辑（点击侧边条出工具箱）。\n\n" +
                 "本页面默认无桌面图标，打开方式：\n" +
-                "· 拨号盘输入 *#*#865863#*#*\n" +
+                "· LSPosed → 模块 → 点击 VolumeSidebar 进入\n" +
                 "· adb shell am start -n io.doubao.volumesidebar/.MainActivity\n" +
                 "· 或打开上方「显示桌面图标」开关\n\n" +
                 "无反应时看下方日志：有「已注入宿主进程」说明模块已加载；\n" +

@@ -3,9 +3,10 @@
 把 HyperOS「全局侧边栏（侧边栏工具箱）」呼出的面板，替换为**系统原声音量面板**的 LSPosed 模块。
 
 - **双模式共存（默认）**：**点击**边缘侧边条 → 原声音量面板；侧滑停顿手势 → 原侧边栏工具箱照常
+- **交互完全沿用原生逻辑**：点击由系统自身的 click 事件判定，模块不自定义手势
 - **模块总开关关闭 = 完全不起作用**，点击侧边条恢复系统原逻辑（出工具箱）
 - 开关经广播**即时生效**，无需重启宿主进程
-- **默认隐藏桌面图标**：拨号 `*#*#865863#*#*` 或 adb 打开设置页，页内可恢复图标
+- **默认隐藏桌面图标**：从 **LSPosed 模块列表点击本模块**直接进入设置页，页内可恢复图标
 - **内置日志页**：宿主窗口日志实时回传模块 App，无需 adb 即可校准
 - 呼出音量面板调用 `AudioManager.adjustStreamVolume(stream, ADJUST_SAME, FLAG_SHOW_UI)`：
   只弹面板、不改变音量，和按一次物理音量键效果完全一致
@@ -23,17 +24,18 @@ HyperOS 的全局侧边栏由手机管家（`com.miui.securitycenter`）承载�
 
 1. 窗口标题/视图类名命中侧边栏关键字（默认 `sidebar,side_bar,toolbox`）才处理；
 2. 命中触发条关键字（`handle,indicator,gesture,edge`）或窗口宽度 < 80dp 的窄条 →
-   **放行**（保留侧边条），同时跟踪该 View：记录触摸时间、接受显隐广播；
-3. 面板窗口的触发源判定（双模式共存核心）：
-   - 弹出前 `trigger_window_ms`（默认 2000ms）内**点击**过侧边条
-     （按下时长 < 350ms 且位移 < 24dp）→ 阻止面板窗口加入，呼出原生音量面板；
+   **放行**（保留侧边条），同时跟踪该 View：记录原生点击、接受显隐广播；
+3. 面板窗口的触发源判定（双模式共存核心，**沿用原生交互，不自定义手势**）：
+   - 弹出前 `trigger_window_ms`（默认 2000ms）内侧边条发生过**原生点击**
+     （系统自身的 `performClick` / `OnClickListener`，点击判定完全由系统完成）
+     → 阻止面板窗口加入，呼出原生音量面板；
    - 无点击记录（侧滑停顿 / 拖动）→ **放行原侧边栏**；
    - 关闭「双模式共存」则一律替换为音量面板；关闭「模块总开关」则完全不干预；
 4. 通过构造器收集到的侧边栏控制器实例，尝试调用其 `hide/dismiss/close` 方法复位状态，
    避免下一次手势失灵。
 
-侧边条触摸记录方式：自定义 View 类 Hook `dispatchTouchEvent`；
-framework 通用类则包装实例 `OnTouchListener`（只记录、不消费，原滑动逻辑不受影响）。
+侧边条点击记录方式：自定义 View 类 Hook `performClick`；
+framework 通用类则包装实例 `OnClickListener`（只记录、原逻辑照常执行）。
 
 备用策略（默认关闭）：扫描 dex 中类名含 `sidebar` 的类，直接替换其 `show` 系列方法。
 注意：备用策略不区分触发源，开启后与双模式共存互斥，仅在主策略完全失效时使用。
@@ -76,7 +78,7 @@ APK 在对应 run 的 **Artifacts → VolumeSidebar-debug-apk** 下载；
 2. LSPosed 中启用模块，作用域勾选：**手机管家、系统桌面、系统界面（com.android.systemui）、系统界面插件（miui.systemui.plugin）** 和模块自身
 3. 重启上述作用域（LSPosed 作用域页长按 → 重启）或重启手机
 4. 系统设置里搜索「侧边栏」，开启全局侧边栏，呼出方式保持「侧滑停顿」
-5. 打开模块设置页：拨号盘输入 `*#*#865863#*#*`，或
+5. 打开模块设置页：**LSPosed → 模块 → 点击 VolumeSidebar**，或
    `adb shell am start -n io.doubao.volumesidebar/.MainActivity`；
    确认显示「模块已激活」（想放回桌面就打开「显示桌面图标」开关）
 6. **点击**侧边条 → 系统原声音量面板；**侧滑停顿** → 原侧边栏；
@@ -123,10 +125,11 @@ adb logcat -s LSPosed | grep VolumeSidebar
 在模块 App 打开「备用策略」开关，重启手机管家再试。
 
 双模式判定不准时：
-- 手势呼出也弹了音量 → 说明手势路径也触摸到了侧边条 View，
+- 手势呼出也弹了音量 → 说明手势路径也触发了原生 click，
   调小 `trigger_window_ms`（如 800）试试；
-- 侧边条滑动没弹音量 → 看日志是否有「侧边条触摸 Hook」/触摸记录，
-  没有则说明触发条 View 未被识别，按 addView 日志把触发条类名关键字补进 `allow_keywords`。
+- 侧边条点击没弹音量 → 看日志是否有「侧边条原生点击」记录，
+  没有则说明触发条 View 未被识别或系统未走标准 click 路径，
+  按 addView 日志把触发条类名关键字补进 `allow_keywords`，并把日志发给开发者适配。
 
 ## 风险与回退
 
@@ -142,7 +145,7 @@ adb logcat -s LSPosed | grep VolumeSidebar
 app/src/main/java/io/doubao/volumesidebar/
 ├── MainHook.java        # 入口：窗口拦截 + 触发源判定 + dex 扫描 + 备用策略
 ├── VolumePanel.java     # 呼出原生音量面板（ADJUST_SAME + FLAG_SHOW_UI）
-├── HandleManager.java   # 侧边条跟踪：点击判定（双模式）+ 显隐/配置广播
+├── HandleManager.java   # 侧边条跟踪：原生点击记录（双模式）+ 显隐/配置广播
 ├── SidebarControl.java  # 侧边栏控制器实例收集与状态复位
 ├── Config.java          # 配置与关键字匹配
 ├── MainActivity.java    # 设置页（开关/日志/图标）+ 激活状态自检

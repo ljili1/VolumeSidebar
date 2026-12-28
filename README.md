@@ -7,6 +7,8 @@
 
 - 模块开启时在屏幕边缘显示自绘小条（默认右缘中部，可拖动，松手自动贴边）
 - **横屏自动隐藏**，回到竖屏自动恢复（默认行为，无开关）
+- **位置记忆**：拖动后的位置持久保存（贴边侧 + 高度比例），宿主重启、手机重启、
+  分辨率变化都不重置、不漂移；每次显示前自动贴边限位
 - 点击小条 → 原生**媒体**音量面板（`STREAM_MUSIC` + `ADJUST_SAME` + `FLAG_SHOW_UI`，只弹面板不改音量）
 - 设置页仅三个开关：**模块总开关 / 显示侧边条 / 显示桌面图标**，前两个广播即时生效
 - 默认隐藏桌面图标：**LSPosed → 模块 → 点击 VolumeSidebar** 进入设置页
@@ -48,7 +50,7 @@ Gradle 构建时自动解码为 jks，debug/release 均用同一套密钥签名�
 ```
 app/src/main/java/io/doubao/volumesidebar/
 ├── MainHook.java      # 入口：注入手机管家主进程
-├── OwnHandle.java     # 自绘侧边条：拖动贴边、点击呼面板、横屏隐藏、配置广播
+├── OwnHandle.java     # 自绘侧边条：拖动贴边、点击呼面板、横屏隐藏、位置记忆
 ├── VolumePanel.java   # 呼出原生媒体音量面板
 ├── Config.java        # 两个开关
 ├── MainActivity.java  # 设置页：状态 + 三个开关

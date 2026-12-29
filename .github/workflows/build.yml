@@ -13,20 +13,19 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      # 提交信息含 [stable] 时，先给稳定版 v1.7 提交打 tag（build job 令牌已验证可建 ref）
-      - name: Create stable tag v1.7 (on [stable])
+      # 提交信息含 [stable] 时，用 createRelease（已验证可建 tag）给稳定版 v1.7 打标签
+      - name: Tag stable v1.7 (on [stable])
         if: contains(github.event.head_commit.message, '[stable]')
-        uses: actions/github-script@v7
+        uses: softprops/action-gh-release@v2
         with:
-          script: |
-            const sha = '60f8e6a7dabd77ef5d771b4d5cf6049765cf16db';
-            try {
-              await github.rest.git.createRef({ owner: context.repo.owner, repo: context.repo.repo, ref: 'refs/tags/v1.7', sha });
-              core.info('tag v1.7 created');
-            } catch (e) {
-              await github.rest.git.updateRef({ owner: context.repo.owner, repo: context.repo.repo, ref: 'tags/v1.7', sha, force: true });
-              core.info('tag v1.7 updated');
-            }
+          tag_name: v1.7
+          target_commitish: 60f8e6a7dabd77ef5d771b4d5cf6049765cf16db
+          name: v1.7 (stable)
+          body: |
+            稳定版 v1.7：加入“直接展开”实验功能之前的最后稳定版本。
+            侧边条 + 媒体音量 + 横屏隐藏 + 位置记忆 + 防清后台。
+          prerelease: false
+          make_latest: false
 
       - name: Checkout
         uses: actions/checkout@v4

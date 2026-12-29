@@ -20,7 +20,7 @@ import io.github.libxposed.api.XposedInterface;
  * 「直接展开面板」：点击侧边条后，把原生音量面板直接置为展开态。
  * HyperOS4：展开按钮 mExpandButton 在视图 MiuiVolumeDialogView 上（不在控制器上），
  * 或走 MiuiVolumeSeekBar.mSeekBarOnclickListener.onClick()。从控制器 mVolumeView 向下 BFS 找视图触发。
- * 安全：异步 postDelayed；每次点击每实例仅一次；仅 mShowing 且未展开时动作。
+ * 安全：异步 postDelayed；每次点击每实例仅一次；仅总开关开+展开开关开+mShowing 且未展开时动作。
  */
 public final class ExpandPanelHook {
 
@@ -153,7 +153,8 @@ public final class ExpandPanelHook {
     }
 
     private static void maybeExpand(final Object controller) {
-        if (!Config.expandPanel) return;
+        // 总开关关闭 = 完全不起作用（含展开路径）
+        if (!Config.enabled || !Config.expandPanel) return;
         final long req = VolumePanel.lastSidebarRequest;
         if (req <= 0 || System.currentTimeMillis() - req > 1500) return;
         synchronized (sClaimed) {

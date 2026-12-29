@@ -21,7 +21,7 @@ import android.widget.FrameLayout;
  * 系统设为「侧滑停顿」模式时原生侧边条窗口不创建，
  * 因此模块开启时自行在 SystemUI（常驻进程，清后台不杀）添加一根边缘小条：
  * 点击 → 呼出媒体音量面板；可拖动（松手自动贴边）；横屏自动隐藏；
- * 模块关闭 / 隐藏开关关闭 → 小条消失，系统交互零影响。
+ * 模块关闭 / 隐藏开关关闭 → 窗口整体移除（不残留不可见但可触摸的窗口），系统交互零影响。
  */
 public final class OwnHandle {
     // 位置持久化：存宿主进程私有 prefs，记「贴边侧 + 高度比例」，
@@ -104,10 +104,22 @@ public final class OwnHandle {
                     // 回到竖屏 / 分辨率变化后重新贴边限位，防止漂移出屏
                     if (added) snapToEdge();
                 }
-            } else if (root != null) {
-                root.setVisibility(View.GONE);
+            } else {
+                // 隐藏 = 整体移除窗口，避免不可见窗口仍吞掉边缘手势
+                removeIfAdded();
             }
         });
+    }
+
+    /** 移除侧边条窗口（关闭/横屏时），不残留触摸区域 */
+    private static void removeIfAdded() {
+        if (!added || root == null) return;
+        try {
+            wm.removeView(root);
+        } catch (Throwable ignored) {}
+        added = false;
+        root = null;
+        Log.i("侧边条窗口已移除（关闭/横屏），不占用触摸");
     }
 
     private static void ensureAdded() {

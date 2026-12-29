@@ -2,11 +2,15 @@ package io.doubao.volumesidebar;
 
 import android.content.ComponentName;
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 import io.github.libxposed.api.XposedModule;
 
@@ -22,6 +26,9 @@ import io.github.libxposed.api.XposedModule;
  * createPluginContext，以及类加载器供应商 get()；拿到任一 loader 后
  * 探测它能否加载音量类，能则 Hook showH——仅侧边条唤出（1.5s 内）且
  * 开关开启时强制展开完整面板，物理按键不受影响。
+ *
+ * 展开异步投递到主循环，且每个实例对同一次点击只展开一次，
+ * 避免 showH↔updateExpandedH 同步重入导致 SystemUI 死循环卡死。
  */
 public final class ExpandPanelHook {
     private static final String PLUGIN_PKG = "miui.systemui.plugin";
@@ -141,17 +148,31 @@ public final class ExpandPanelHook {
             upd.setAccessible(true);
             // mExpanded 在新类里是私有字段，需 getDeclaredField 沿继承链查找
             Field expanded = findField(dialog, "mExpanded");
+            Handler main = new Handler(Looper.getMainLooper());
+            // 每个面板实例对同一次侧边条点击只展开一次，阻断 showH↔展开 的重入死循环
+            Map<Object, Long> expandedForRequest = new WeakHashMap<>();
             mod.hook(showH).intercept(chain -> {
                 Object result = chain.proceed();
                 try {
-                    boolean fromSidebar = System.currentTimeMillis()
-                            - VolumePanel.lastSidebarRequest < 1500;
-                    if (Config.expandPanel && fromSidebar) {
+                    long req = VolumePanel.lastSidebarRequest;
+                    boolean fromSidebar = System.currentTimeMillis() - req < 1500;
+                    if (Config.expandPanel && fromSidebar && req != 0) {
                         Object d = chain.getThisObject();
-                        boolean already = expanded != null && expanded.getBoolean(d);
-                        if (!already) {
-                            upd.invoke(d, true, false, true);
-                            Log.i("已直接展开完整音量面板");
+                        Long done = expandedForRequest.get(d);
+                        if (done == null || done != req) {
+                            expandedForRequest.put(d, req);
+                            // 异步投递到主循环：避开 showH 调用栈内同步改窗口引发的重入
+                            main.post(() -> {
+                                try {
+                                    boolean already = expanded != null && expanded.getBoolean(d);
+                                    if (!already) {
+                                        upd.invoke(d, true, false, true);
+                                        Log.i("已直接展开完整音量面板");
+                                    }
+                                } catch (Throwable t) {
+                                    Log.e("展开音量面板失败", t);
+                                }
+                            });
                         }
                     }
                 } catch (Throwable t) {

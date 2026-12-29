@@ -5,9 +5,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.RemoteViews;
 
-import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayDeque;
@@ -269,7 +267,7 @@ public final class ExpandPanelHook {
     private static Method findDeclaredMethod(Class<?> c, String name, Class<?>... params) {
         for (Class<?> k = c; k != null && k != Object.class; k = k.getSuperclass())
             try { Method m = k.getDeclaredMethod(name, params); m.setAccessible(true); return m; }
-            catch (NoSuchMethodException ignored) {}
+            catch (Throwable ignored) {}
         return null;
     }
 
@@ -279,7 +277,7 @@ public final class ExpandPanelHook {
         if (obj == null) return null;
         for (Class<?> k = obj.getClass(); k != null && k != Object.class; k = k.getSuperclass())
             try { Field f = k.getDeclaredField(name); f.setAccessible(true); return f.get(obj); }
-            catch (NoSuchFieldException ignored) {}
+            catch (Throwable ignored) {}
         return null;
     }
 

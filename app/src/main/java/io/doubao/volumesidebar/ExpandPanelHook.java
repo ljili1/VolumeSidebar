@@ -18,8 +18,12 @@ import io.github.libxposed.api.XposedInterface;
 
 /**
  * 「直接展开面板」：点击侧边条后，把原生音量面板直接置为展开态。
- * HyperOS4：展开按钮 mExpandButton 在视图 MiuiVolumeDialogView 上（不在控制器上），
- * 或走 MiuiVolumeSeekBar.mSeekBarOnclickListener.onClick()。从控制器 mVolumeView 向下 BFS 找视图触发。
+ * HyperOS4 原生展开入口（参考 HyperRefine/HyperStar/HyperChanger）：
+ *   1) 控制器 onExpandClicked()（原生展开按钮点击处理，开关式，需先确认未展开）；
+ *   2) 资源 id volume_expand_button 的视图 performClick()；
+ *   3) MiuiVolumeDialogView.mExpandButton performClick()；
+ *   4) VolumeColumn/MiuiVolumeSeekBar.mSeekBarOnclickListener.onClick()；
+ *   5) 私有 3 参 updateExpandedH(true,false,false)。
  * 安全：异步 postDelayed；每次点击每实例仅一次；仅总开关开+展开开关开+mShowing 且未展开时动作。
  */
 public final class ExpandPanelHook {
@@ -28,6 +32,8 @@ public final class ExpandPanelHook {
     private static final String VOL_CLASS = "com.android.systemui.miui.volume.VolumePanelViewController";
     private static final String DIALOG_VIEW_CLASS = "com.android.systemui.miui.volume.MiuiVolumeDialogView";
     private static final String SEEK_BAR_CLASS = "com.android.systemui.miui.volume.MiuiVolumeSeekBar";
+    private static final String COLUMN_CLASS = "com.android.systemui.miui.volume.VolumeColumn";
+    private static final String EXPAND_BUTTON_ID = "volume_expand_button";
     private static final String FACTORY_CLASS = "com.android.systemui.shared.plugins.PluginInstance$PluginFactory";
 
     private static volatile boolean sInstalled = false;
@@ -169,33 +175,58 @@ public final class ExpandPanelHook {
         try {
             Boolean expanded = asBool(getDeclaredField(controller, "mExpanded"));
             Boolean showing = asBool(getDeclaredField(controller, "mShowing"));
+            Log.i(TAG + ": 展开检查 expanded=" + expanded + " showing=" + showing
+                    + " ctrl=" + controller.getClass().getSimpleName());
             if (expanded != null && expanded) return;
             if (showing != null && !showing) return;
 
-            View root = asView(getDeclaredField(controller, "mVolumeView"));
-            if (root == null) root = findFieldView(controller);
+            // 路径1：原生展开点击入口 onExpandClicked()
+            Method oc = findDeclaredMethod(controller.getClass(), "onExpandClicked");
+            if (oc != null) {
+                oc.invoke(controller);
+                Log.i(TAG + ": 已直接展开(onExpandClicked)");
+                return;
+            }
 
-            View dialogView = (root != null && root.getClass().getName().equals(DIALOG_VIEW_CLASS))
-                    ? root : findViewByClass(root, DIALOG_VIEW_CLASS);
-            if (dialogView != null) {
-                View btn = asView(getDeclaredField(dialogView, "mExpandButton"));
+            List<View> roots = collectRoots(controller);
+
+            // 路径2：资源 id volume_expand_button 的视图 performClick
+            for (View r : roots) {
+                View btn = findViewByResourceId(r, EXPAND_BUTTON_ID);
                 if (btn != null) {
                     btn.performClick();
-                    Log.i(TAG + ": 已直接展开(dialogView.mExpandButton)");
+                    Log.i(TAG + ": 已直接展开(id:volume_expand_button)");
                     return;
                 }
             }
 
-            View seek = findViewByClass(root, SEEK_BAR_CLASS);
-            if (seek == null) seek = findFieldViewOfClass(controller, SEEK_BAR_CLASS);
-            if (seek != null) {
-                Object listener = getDeclaredField(seek, "mSeekBarOnclickListener");
-                if (listener != null && invokeOnClick(listener, seek)) {
-                    Log.i(TAG + ": 已直接展开(seekBar.onclick)");
-                    return;
+            // 路径3：MiuiVolumeDialogView.mExpandButton performClick
+            for (View r : roots) {
+                View dv = r.getClass().getName().equals(DIALOG_VIEW_CLASS) ? r : findViewByClass(r, DIALOG_VIEW_CLASS);
+                if (dv != null) {
+                    View btn = asView(getDeclaredField(dv, "mExpandButton"));
+                    if (btn != null) {
+                        btn.performClick();
+                        Log.i(TAG + ": 已直接展开(dialogView.mExpandButton)");
+                        return;
+                    }
                 }
             }
 
+            // 路径4：VolumeColumn/MiuiVolumeSeekBar 的 onclick listener
+            for (View r : roots) {
+                View seek = findViewByClass(r, COLUMN_CLASS);
+                if (seek == null) seek = findViewByClass(r, SEEK_BAR_CLASS);
+                if (seek != null) {
+                    Object listener = getDeclaredField(seek, "mSeekBarOnclickListener");
+                    if (listener != null && invokeOnClick(listener, seek)) {
+                        Log.i(TAG + ": 已直接展开(column.onclick)");
+                        return;
+                    }
+                }
+            }
+
+            // 路径5：私有 3 参 updateExpandedH(true,false,false)
             Method m3 = findDeclaredMethod(controller.getClass(), "updateExpandedH",
                     boolean.class, boolean.class, boolean.class);
             if (m3 != null) {
@@ -203,11 +234,43 @@ public final class ExpandPanelHook {
                 Log.i(TAG + ": 已直接展开(3参)");
                 return;
             }
-            Log.i(TAG + ": 无可用展开入口 root=" + (root == null ? "null" : root.getClass().getSimpleName())
-                    + " dialog=" + (dialogView != null) + " seek=" + (seek != null));
+            Log.i(TAG + ": 无可用展开入口 roots=" + roots.size() + " oc=null");
         } catch (Throwable t) {
             Log.e(TAG + ": 展开音量面板失败", t);
         }
+    }
+
+    /** 控制器的 mVolumeView + 所有 View 字段，作为 BFS 根 */
+    private static List<View> collectRoots(Object controller) {
+        List<View> out = new ArrayList<>();
+        View main = asView(getDeclaredField(controller, "mVolumeView"));
+        if (main != null) out.add(main);
+        for (Class<?> k = controller.getClass(); k != null && k != Object.class; k = k.getSuperclass())
+            for (Field f : k.getDeclaredFields())
+                try {
+                    f.setAccessible(true);
+                    Object o = f.get(controller);
+                    if (o instanceof View && !out.contains(o)) out.add((View) o);
+                } catch (Throwable ignored) {}
+        return out;
+    }
+
+    private static View findViewByResourceId(View root, String idName) {
+        if (root == null) return null;
+        ArrayDeque<View> q = new ArrayDeque<>();
+        q.add(root);
+        while (!q.isEmpty()) {
+            View v = q.poll();
+            try {
+                if (v.getId() != View.NO_ID
+                        && idName.equals(v.getResources().getResourceEntryName(v.getId()))) return v;
+            } catch (Throwable ignored) {}
+            if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) q.add(g.getChildAt(i));
+            }
+        }
+        return null;
     }
 
     private static boolean invokeOnClick(Object listener, View arg) {
@@ -234,28 +297,6 @@ public final class ExpandPanelHook {
                 for (int i = 0; i < g.getChildCount(); i++) q.add(g.getChildAt(i));
             }
         }
-        return null;
-    }
-
-    private static View findFieldView(Object controller) {
-        for (Class<?> k = controller.getClass(); k != null && k != Object.class; k = k.getSuperclass())
-            for (Field f : k.getDeclaredFields())
-                try {
-                    f.setAccessible(true);
-                    Object o = f.get(controller);
-                    if (o instanceof View) return (View) o;
-                } catch (Throwable ignored) {}
-        return null;
-    }
-
-    private static View findFieldViewOfClass(Object controller, String className) {
-        for (Class<?> k = controller.getClass(); k != null && k != Object.class; k = k.getSuperclass())
-            for (Field f : k.getDeclaredFields())
-                try {
-                    f.setAccessible(true);
-                    Object o = f.get(controller);
-                    if (o instanceof View && o.getClass().getName().equals(className)) return (View) o;
-                } catch (Throwable ignored) {}
         return null;
     }
 

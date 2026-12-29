@@ -113,7 +113,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.7
-          target_commitish: 60f8e6a7dabd77ef5d771b4d5cf6049765cf16db
           name: v1.7 (stable)
           prerelease: true
           body: |

@@ -18,18 +18,17 @@ import java.util.WeakHashMap;
 import io.github.libxposed.api.XposedInterface;
 
 /**
- * 「直接展开面板」实验版：复用控制中心「首帧即展开」路径，消除收起→展开过渡。
- * MODE=1 (A)：捕获 isControlCenterPanel=true 的控制中心控制器实例，侧边条点击直接调它的
- *             showH(int)，首帧即按展开态布局（零过渡）；实例不可用/调用失败回退 poll 展开。
- * MODE=2 (B)：在侧边实例 showH 布局前预置 setControlCenterPanel(true)，让首帧即展开；
- *             show 完成后恢复 false；若首帧未展开回退 poll 展开。
- * 回退 poll：轮询原生列 mColumns 就绪即展开（30ms 步、上限~500ms），避免过早空转坏窗。
+ * 「直接展开面板」：复用「首帧即展开」消除收起→展开过渡。
+ * A：尝试直开控制中心实例(showH)，仅当确认真正 showing+expanded 才算成功，否则回退原生呼出。
+ * B：侧边实例 showH 布局前置展开态(mExpanded=true + updateExpandedH)，首帧即展开、零过渡；
+ *    不再碰 setControlCenterPanel（CC 模式会破坏侧边展开）；仅列已就绪才前置，避免空转坏窗。
+ * 回退 poll：轮询原生列 mColumns 就绪即展开（30ms 步、上限~500ms）。
  * 卡死缓解：看门狗自动收起半展开坏窗 + 长按侧边条强制收起 + 下次点击前 unstick。
  * 安全：异步；每次点击每实例仅一次；仅总开关开+展开开关开+mShowing 且未展开时动作。
  */
 public final class ExpandPanelHook {
 
-    /** 1=A 驱动 CC 实例直开；2=B 侧边实例首帧预置展开 */
+    /** 1=A 驱动 CC 实例直开；2=B 侧边实例首帧前置展开 */
     private static final int MODE = 2;
 
     private static final String TAG = "ExpandPanel";
@@ -41,7 +40,6 @@ public final class ExpandPanelHook {
     private static final String FACTORY_CLASS = "com.android.systemui.shared.plugins.PluginInstance$PluginFactory";
     private static final int READY_POLL_MS = 30;
     private static final int READY_MAX_ATTEMPT = 16;
-    private static final int RESTORE_MARK_MS = 800;
     /** 看门狗：展开后此时仍半展开/列空 => 判定坏窗，自动收起缓解卡死 */
     private static final int WATCHDOG_MS = 1200;
 
@@ -50,7 +48,7 @@ public final class ExpandPanelHook {
     private static ClassLoader sHost;
     private static final List<ClassLoader> sLoaders = new ArrayList<>();
     private static final Map<Object, Long> sClaimed = new WeakHashMap<>();
-    /** 控制中心控制器实例（isControlCenterPanel=true），首帧即展开 */
+    /** 控制中心控制器实例（isControlCenterPanel=true） */
     private static volatile WeakReference<Object> sCc = new WeakReference<>(null);
     /** 最近一次 showH 的控制器，供看门狗/强制收起定位坏窗 */
     private static volatile WeakReference<Object> sLast = new WeakReference<>(null);
@@ -68,9 +66,8 @@ public final class ExpandPanelHook {
         Log.i(TAG + ": 已安装插件 loader 捕获 Hook MODE=" + MODE);
     }
 
-    /** A：侧边条点击时尝试直接呼出控制中心实例（首帧展开、零过渡）。成功返回 true。 */
+    /** A：尝试直开控制中心实例；仅当确认真正 showing+expanded 才算成功，否则回退原生呼出 */
     public static boolean tryCcDirect() {
-        if (MODE != 1) return false;
         if (!Config.enabled || !Config.expandPanel) return false;
         Object cc = sCc.get();
         if (cc == null) { Log.i(TAG + ": A 无 CC 实例，回退"); return false; }
@@ -78,7 +75,13 @@ public final class ExpandPanelHook {
             Method show = findDeclaredMethod(cc.getClass(), "showH", int.class);
             if (show == null) { Log.i(TAG + ": A CC 无 showH(int)，回退"); return false; }
             show.invoke(cc, 0);
-            Log.i(TAG + ": A 已直开 CC 实例 showH(0)");
+            Boolean showing = asBool(getDeclaredField(cc, "mShowing"));
+            Boolean expanded = asBool(getDeclaredField(cc, "mExpanded"));
+            Log.i(TAG + ": A CC showH 后 showing=" + showing + " expanded=" + expanded);
+            if (showing == null || !showing || expanded == null || !expanded) {
+                Log.i(TAG + ": A CC 未真正显示展开，回退原生");
+                return false;
+            }
             scheduleWatchdog(cc, VolumePanel.lastSidebarRequest);
             return true;
         } catch (Throwable t) {
@@ -182,7 +185,7 @@ public final class ExpandPanelHook {
             sX.hook(show).intercept(chain -> {
                 Object ctrl = chain.getThisObject();
                 boolean pre = false;
-                if (MODE == 2) pre = preMarkIfPending(ctrl);
+                if (MODE == 2) pre = preExpandIfPending(ctrl);
                 Object r = chain.proceed();
                 try { afterShow(ctrl, pre); } catch (Throwable ignored) {}
                 return r;
@@ -235,34 +238,37 @@ public final class ExpandPanelHook {
         }
     }
 
-    /** B：showH 布局前预置控制中心标记，使首帧即按展开态初始化 */
-    private static boolean preMarkIfPending(Object controller) {
+    /** B：showH 布局前置展开态（mExpanded=true + updateExpandedH），首帧即展开、零过渡。
+     *  不再碰 setControlCenterPanel（CC 模式会破坏侧边展开）。仅列已就绪才前置，避免空转坏窗。 */
+    private static boolean preExpandIfPending(Object controller) {
         if (!Config.enabled || !Config.expandPanel) return false;
         if (!reqRecent()) return false;
         if (!claim(controller)) return false;
+        if (!columnsReady(controller)) { Log.i(TAG + ": B 列未就绪，跳过前置"); return false; }
         try {
-            Method set = findDeclaredMethod(controller.getClass(), "setControlCenterPanel", boolean.class);
-            if (set == null) return false;
-            set.invoke(controller, true);
-            Log.i(TAG + ": B 已首帧预置 setControlCenterPanel(true)");
+            setField(controller, "mExpanded", Boolean.TRUE);
+            Method m3 = findDeclaredMethod(controller.getClass(), "updateExpandedH",
+                    boolean.class, boolean.class, boolean.class);
+            if (m3 != null) m3.invoke(controller, true, false, false);
+            Log.i(TAG + ": B 已首帧前置展开态(mExpanded+updateExpandedH)");
             return true;
         } catch (Throwable t) {
-            Log.e(TAG + ": B 预置失败", t);
+            Log.e(TAG + ": B 前置展开失败", t);
             return false;
         }
+    }
+
+    private static void setField(Object obj, String name, Object val) {
+        for (Class<?> k = obj.getClass(); k != null && k != Object.class; k = k.getSuperclass())
+            try { Field f = k.getDeclaredField(name); f.setAccessible(true); f.set(obj, val); return; }
+            catch (Throwable ignored) {}
     }
 
     private static void afterShow(Object controller, boolean pre) {
         sLast = new WeakReference<>(controller);
         if (pre) {
-            // 首帧预置后仍兜底 poll（若首帧未展开），并在稍后恢复标记以免影响后续原生侧边
+            // 首帧前置后仍兜底 poll（若首帧未展开）
             scheduleReadyExpand(controller, VolumePanel.lastSidebarRequest, 0);
-            new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                try {
-                    Method set = findDeclaredMethod(controller.getClass(), "setControlCenterPanel", boolean.class);
-                    if (set != null) set.invoke(controller, false);
-                } catch (Throwable ignored) {}
-            }, RESTORE_MARK_MS);
         } else {
             maybeExpand(controller);
         }

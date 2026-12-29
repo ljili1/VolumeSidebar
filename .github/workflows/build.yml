@@ -6,9 +6,6 @@ on:
     tags: [ 'v*' ]
   workflow_dispatch:
 
-permissions:
-  contents: write
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -56,82 +53,8 @@ jobs:
           name: VolumeSidebar-apk
           path: app/build/outputs/apk/release/app-release.apk
 
-      # 提交信息含 [pre] 时，把当前构建发布为 v1.9.8 预发布
-      - name: Publish v1.9.8 prerelease (on [pre])
-        if: success() && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[pre]')
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.9.8
-          name: v1.9.8 (pre-release)
-          prerelease: true
-          make_latest: false
-          body: |
-            v1.9.8 预发布：「直接展开面板」首次实机可用版本。
-            展开走原生 onExpandClicked() / volume_expand_button 等多路回退；
-            含隐藏即移除窗口、总开关守卫等合规加固；固定签名可覆盖安装。
-          files: app/build/outputs/apk/release/app-release.apk
-
-      # 每次 main 构建成功发布到 latest 预发布（免登录稳定下载链接）
-      - name: Prepare release asset
-        if: success() && github.ref == 'refs/heads/main'
-        run: cp app/build/outputs/apk/release/app-release.apk VolumeSidebar-latest.apk
-
-      - name: Publish APK to latest Release (main)
-        if: success() && github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          name: Latest Build
-          prerelease: true
-          files: VolumeSidebar-latest.apk
-
       - name: Attach APK to Release (on tag)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: app/build/outputs/apk/release/app-release.apk
-
-  # 单独构建 v1.7 稳定版并发布为 prerelease（在 main 上下文，发布权限已验证）
-  release-v17:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout v1.7 source
-        uses: actions/checkout@v4
-        with:
-          ref: 60f8e6a7dabd77ef5d771b4d5cf6049765cf16db
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Install Android platform 37
-        run: |
-          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKM" --licenses >/dev/null 2>&1 || true
-          "$SDKM" "platforms;android-37.0" "build-tools;37.0.0"
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.14.3'
-
-      - name: Build v1.7 APK (fixed signing)
-        run: gradle assembleRelease --no-daemon --stacktrace
-
-      - name: Rename v1.7 asset
-        run: cp app/build/outputs/apk/release/app-release.apk VolumeSidebar-v1.7.apk
-
-      - name: Publish v1.7 prerelease
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.7
-          name: v1.7 (stable)
-          prerelease: true
-          body: |
-            v1.7 稳定版（不含「直接展开」功能）。
-            自绘侧边条 + 点击呼出原生媒体音量面板；横屏自动隐藏、位置记忆、
-            SystemUI 常驻进程、固定签名可覆盖安装。
-          files: VolumeSidebar-v1.7.apk

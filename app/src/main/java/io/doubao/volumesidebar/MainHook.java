@@ -46,8 +46,6 @@ public class MainHook extends XposedModule {
                 return result;
             });
             Log.i("已 Hook SystemUI Application 创建");
-            // 「直接展开音量面板」：经插件工厂 Hook 音量面板
-            ExpandPanelHook.install(this, param.getClassLoader());
         } catch (Throwable t) {
             Log.e("Hook 失败", t);
         }

@@ -14,7 +14,7 @@ import android.widget.TextView;
 import io.github.libxposed.service.XposedService;
 
 /**
- * 模块设置页（极简）：状态 + 四个开关。
+ * 模块设置页（极简）：状态 + 三个开关。
  * 默认无桌面图标，从 LSPosed 模块列表进入。
  * 激活状态与配置读写均通过框架服务（XposedService）远程配置完成。
  */
@@ -24,7 +24,6 @@ public class MainActivity extends Activity implements App.ServiceStateListener {
     private TextView status;
     private Switch swEnabled;
     private Switch swHandle;
-    private Switch swExpand;
     private SharedPreferences prefs;
 
     @Override
@@ -48,10 +47,8 @@ public class MainActivity extends Activity implements App.ServiceStateListener {
 
         swEnabled = makeSwitch("模块总开关");
         swHandle = makeSwitch("显示侧边条");
-        swExpand = makeSwitch("直接展开音量面板");
         root.addView(swEnabled);
         root.addView(swHandle);
-        root.addView(swExpand);
         root.addView(makeIconSwitch());
 
         setContentView(root);
@@ -84,20 +81,15 @@ public class MainActivity extends Activity implements App.ServiceStateListener {
         prefs = active ? service.getRemotePreferences("settings") : null;
         swEnabled.setOnCheckedChangeListener(null);
         swHandle.setOnCheckedChangeListener(null);
-        swExpand.setOnCheckedChangeListener(null);
         swEnabled.setEnabled(active);
         swHandle.setEnabled(active);
-        swExpand.setEnabled(active);
         if (active) {
             swEnabled.setChecked(prefs.getBoolean("enabled", true));
             swHandle.setChecked(prefs.getBoolean("show_handle", true));
-            swExpand.setChecked(prefs.getBoolean("expand_panel", false));
             swEnabled.setOnCheckedChangeListener((v, c) ->
                     prefs.edit().putBoolean("enabled", c).apply());
             swHandle.setOnCheckedChangeListener((v, c) ->
                     prefs.edit().putBoolean("show_handle", c).apply());
-            swExpand.setOnCheckedChangeListener((v, c) ->
-                    prefs.edit().putBoolean("expand_panel", c).apply());
         }
     }
 

@@ -20,9 +20,8 @@ import android.widget.FrameLayout;
  * 模块自绘侧边条。
  * 系统设为「侧滑停顿」模式时原生侧边条窗口不创建，
  * 因此模块开启时自行在 SystemUI（常驻进程，清后台不杀）添加一根边缘小条：
- * 点击 → 呼出媒体音量面板；长按 → 强制收起卡死/半展开音量窗（缓解）；
- * 可拖动（松手自动贴边）；横屏自动隐藏；
- * 模块关闭 / 隐藏开关关闭 → 窗口整体移除（不残留不可见但可触摸的窗口），系统交互零影响。
+ * 点击 → 呼出媒体音量面板；可拖动（松手自动贴边）；横屏自动隐藏；
+ * 模块关闭 / 隐藏开关关闭 → 小条消失，系统交互零影响。
  */
 public final class OwnHandle {
     // 位置持久化：存宿主进程私有 prefs，记「贴边侧 + 高度比例」，
@@ -105,22 +104,10 @@ public final class OwnHandle {
                     // 回到竖屏 / 分辨率变化后重新贴边限位，防止漂移出屏
                     if (added) snapToEdge();
                 }
-            } else {
-                // 隐藏 = 整体移除窗口，避免不可见窗口仍吞掉边缘手势
-                removeIfAdded();
+            } else if (root != null) {
+                root.setVisibility(View.GONE);
             }
         });
-    }
-
-    /** 移除侧边条窗口（关闭/横屏时），不残留触摸区域 */
-    private static void removeIfAdded() {
-        if (!added || root == null) return;
-        try {
-            wm.removeView(root);
-        } catch (Throwable ignored) {}
-        added = false;
-        root = null;
-        Log.i("侧边条窗口已移除（关闭/横屏），不占用触摸");
     }
 
     private static void ensureAdded() {
@@ -202,14 +189,8 @@ public final class OwnHandle {
                         return true;
                     case MotionEvent.ACTION_UP:
                         if (!dragging) {
-                            if (e.getEventTime() - e.getDownTime() > 600) {
-                                // 长按 = 手动缓解：强制收起卡死/半展开的音量窗
-                                Log.i("侧边条长按：强制清除卡死音量窗");
-                                ExpandPanelHook.forceDismiss();
-                            } else {
-                                Log.i("自绘侧边条被点击");
-                                VolumePanel.show(appCtx);
-                            }
+                            Log.i("自绘侧边条被点击");
+                            VolumePanel.show(appCtx);
                         } else {
                             snapToEdge();
                         }

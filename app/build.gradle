@@ -1,5 +1,5 @@
 plugins {
-    id 'com.android.application' version '8.13.2'
+    id 'com.android.application'
 }
 
 // 固定签名：仓库内保存 base64 密钥库，构建时解码为 jks（本地与 CI 通用）
@@ -16,10 +16,10 @@ android {
 
     defaultConfig {
         applicationId "io.doubao.volumesidebar"
-        minSdk 33
+        minSdk 33          // HyperOS 1.0 = Android 13；OS4 = Android 17 可直接运行
         targetSdk 37
-        versionCode 25
-        versionName "1.9.15"
+        versionCode 8
+        versionName "1.7"
     }
 
     signingConfigs {
@@ -46,7 +46,7 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
-    // 确保现代 libxposed 声明文件（META-INF/xposed/*）打进 APK（LSPosed 靠它识别模块）
+    // 确保现代 libxposed 声明文件（META-INF/xposed/*）打进 APK
     packaging {
         resources {
             merges += "META-INF/xposed/*"

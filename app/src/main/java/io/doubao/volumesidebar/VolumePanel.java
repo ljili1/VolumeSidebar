@@ -10,6 +10,8 @@ import android.media.AudioManager;
  */
 public final class VolumePanel {
     private static long lastShown = 0;
+    /** 最近一次由侧边条唤出面板的时间戳（供「直接展开」判断来源） */
+    public static volatile long lastSidebarRequest = 0;
 
     private VolumePanel() {}
 
@@ -26,6 +28,7 @@ public final class VolumePanel {
         try {
             AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
             if (am == null) return;
+            lastSidebarRequest = System.currentTimeMillis();
             // 固定媒体音量通道
             int stream = AudioManager.STREAM_MUSIC;
             am.adjustStreamVolume(stream, AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI);

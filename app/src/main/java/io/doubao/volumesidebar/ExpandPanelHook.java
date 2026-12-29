@@ -4,6 +4,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -20,15 +21,11 @@ import io.github.libxposed.api.XposedModule;
  * 音量面板在 SystemUI 插件 miui.systemui.plugin 里，类名随版本变化：
  *   旧：com.android.systemui.miui.volume.MiuiVolumeDialogImpl
  *   新：com.android.systemui.miui.volume.VolumePanelViewController
- * 两者都有 showH(int) / updateExpandedH(boolean,boolean,boolean) / mExpanded。
  *
- * 取插件类加载器不依赖单一时机：同时 Hook 插件工厂 createPlugin、
- * createPluginContext，以及类加载器供应商 get()；拿到任一 loader 后
- * 探测它能否加载音量类，能则 Hook showH——仅侧边条唤出（1.5s 内）且
- * 开关开启时强制展开完整面板，物理按键不受影响。
- *
- * 展开异步投递到主循环，且每个实例对同一次点击只展开一次，
- * 避免 showH↔updateExpandedH 同步重入导致 SystemUI 死循环卡死。
+ * 展开走原生路径：异步模拟点击 mExpandButton（等价用户点展开箭头），
+ * 回退为 2 参 updateExpandedH(true,false)（forceUpdate=false，与原生一致）。
+ * 不直接强改 3 参 forceUpdate=true，避免绕过列初始化留下半展开坏窗口。
+ * 每个实例对同一次侧边条点击只展开一次，且面板已 dismiss 不再碰。
  */
 public final class ExpandPanelHook {
     private static final String PLUGIN_PKG = "miui.systemui.plugin";
@@ -130,7 +127,7 @@ public final class ExpandPanelHook {
         }
     }
 
-    /** 探测 loader 是否含音量类，含则 Hook showH 强制展开（只装一次） */
+    /** 探测 loader 是否含音量类，含则 Hook showH 触发展开（只装一次） */
     private static void tryHookLoader(ClassLoader loader) {
         if (installed || loader == null) return;
         Class<?> dialog = null;
@@ -143,14 +140,18 @@ public final class ExpandPanelHook {
         if (dialog == null) return;
         try {
             Method showH = dialog.getDeclaredMethod("showH", int.class);
-            Method upd = dialog.getDeclaredMethod("updateExpandedH",
-                    boolean.class, boolean.class, boolean.class);
-            upd.setAccessible(true);
-            // mExpanded 在新类里是私有字段，需 getDeclaredField 沿继承链查找
+            // 原生展开 = 点击 mExpandButton → 2 参 updateExpandedH(true,false)（forceUpdate=false）
+            Method upd2 = null;
+            try {
+                upd2 = dialog.getMethod("updateExpandedH", boolean.class, boolean.class);
+            } catch (Throwable ignored) {}
             Field expanded = findField(dialog, "mExpanded");
+            Field btnField = findField(dialog, "mExpandButton");
+            Field showingField = findField(dialog, "mShowing");
             Handler main = new Handler(Looper.getMainLooper());
             // 每个面板实例对同一次侧边条点击只展开一次，阻断 showH↔展开 的重入死循环
             Map<Object, Long> expandedForRequest = new WeakHashMap<>();
+            final Method expand2 = upd2;
             mod.hook(showH).intercept(chain -> {
                 Object result = chain.proceed();
                 try {
@@ -161,12 +162,18 @@ public final class ExpandPanelHook {
                         Long done = expandedForRequest.get(d);
                         if (done == null || done != req) {
                             expandedForRequest.put(d, req);
-                            // 异步投递到主循环：避开 showH 调用栈内同步改窗口引发的重入
+                            // 异步投递到主循环：等 showH 调用栈返回、面板布局完成后再展开
                             main.post(() -> {
                                 try {
                                     boolean already = expanded != null && expanded.getBoolean(d);
-                                    if (!already) {
-                                        upd.invoke(d, true, false, true);
+                                    if (already) return;
+                                    // 面板已 dismiss 就不再碰，避免留下坏窗口
+                                    if (showingField != null && !showingField.getBoolean(d)) return;
+                                    View btn = btnField != null ? (View) btnField.get(d) : null;
+                                    if (btn != null && btn.performClick()) {
+                                        Log.i("已点击原生展开按钮，展开完整音量面板");
+                                    } else if (expand2 != null) {
+                                        expand2.invoke(d, true, false);
                                         Log.i("已直接展开完整音量面板");
                                     }
                                 } catch (Throwable t) {

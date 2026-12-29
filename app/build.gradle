@@ -18,8 +18,8 @@ android {
         applicationId "io.doubao.volumesidebar"
         minSdk 33          // HyperOS 1.0 = Android 13；OS4 = Android 17 可直接运行
         targetSdk 37
-        versionCode 12
-        versionName "1.9.2"
+        versionCode 13
+        versionName "1.9.3"
     }
 
     signingConfigs {

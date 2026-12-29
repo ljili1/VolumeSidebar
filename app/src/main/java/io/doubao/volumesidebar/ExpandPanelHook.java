@@ -18,14 +18,11 @@ import io.github.libxposed.api.XposedInterface;
 
 /**
  * 「直接展开面板」：点击侧边条后，把原生音量面板直接置为展开态。
- * HyperOS4 原生展开入口（参考 HyperRefine/HyperStar/HyperChanger）：
- *   1) 控制器 onExpandClicked()（原生展开按钮点击处理，开关式，需先确认未展开）；
- *   2) 资源 id volume_expand_button 的视图 performClick()；
- *   3) MiuiVolumeDialogView.mExpandButton performClick()；
- *   4) VolumeColumn/MiuiVolumeSeekBar.mSeekBarOnclickListener.onClick()；
- *   5) 私有 3 参 updateExpandedH(true,false,false)。
- * 安全：异步 post（show 后立即下一主线程消息，收起态来不及完整呈现，过渡最小）；
- * 每次点击每实例仅一次；仅总开关开+展开开关开+mShowing 且未展开时动作。
+ * HyperOS4 原生展开入口：onExpandClicked() / volume_expand_button / mExpandButton /
+ * VolumeColumn.onclick / 3 参 updateExpandedH 多路回退。
+ * 时机：轮询「原生列 mColumns 已初始化」就绪即展开（30ms 一步，上限~500ms 兜底），
+ * 避免过早展开导致空转半展开坏窗/卡死，又比固定 400ms 过渡更短。
+ * 安全：异步；每次点击每实例仅一次；仅总开关开+展开开关开+mShowing 且未展开时动作。
  */
 public final class ExpandPanelHook {
 
@@ -36,6 +33,8 @@ public final class ExpandPanelHook {
     private static final String COLUMN_CLASS = "com.android.systemui.miui.volume.VolumeColumn";
     private static final String EXPAND_BUTTON_ID = "volume_expand_button";
     private static final String FACTORY_CLASS = "com.android.systemui.shared.plugins.PluginInstance$PluginFactory";
+    private static final int READY_POLL_MS = 30;
+    private static final int READY_MAX_ATTEMPT = 16;
 
     private static volatile boolean sInstalled = false;
     private static XposedInterface sX;
@@ -169,8 +168,26 @@ public final class ExpandPanelHook {
             if (prev != null && prev == req) return;
             sClaimed.put(controller, req);
         }
-        // show 后立即（下一主线程消息）展开：收起态来不及完整呈现，过渡最小，接近直开
-        new Handler(Looper.getMainLooper()).post(() -> expand(controller));
+        scheduleReadyExpand(controller, req, 0);
+    }
+
+    /** 轮询原生列就绪即展开；过早展开会空转坏窗，故等 mColumns 非空 */
+    private static void scheduleReadyExpand(final Object controller, final long req, final int attempt) {
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (!Config.enabled || !Config.expandPanel) return;
+            if (System.currentTimeMillis() - req > 1500) return;
+            if (columnsReady(controller) || attempt >= READY_MAX_ATTEMPT) {
+                Log.i(TAG + ": 列就绪/超时 attempt=" + attempt);
+                expand(controller);
+            } else {
+                scheduleReadyExpand(controller, req, attempt + 1);
+            }
+        }, READY_POLL_MS);
+    }
+
+    private static boolean columnsReady(Object controller) {
+        Object cols = getDeclaredField(controller, "mColumns");
+        return cols instanceof List && !((List<?>) cols).isEmpty();
     }
 
     private static void expand(Object controller) {

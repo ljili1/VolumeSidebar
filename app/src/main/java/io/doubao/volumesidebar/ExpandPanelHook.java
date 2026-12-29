@@ -139,7 +139,8 @@ public final class ExpandPanelHook {
             Method upd = dialog.getDeclaredMethod("updateExpandedH",
                     boolean.class, boolean.class, boolean.class);
             upd.setAccessible(true);
-            Field expanded = dialog.getField("mExpanded");
+            // mExpanded 在新类里是私有字段，需 getDeclaredField 沿继承链查找
+            Field expanded = findField(dialog, "mExpanded");
             mod.hook(showH).intercept(chain -> {
                 Object result = chain.proceed();
                 try {
@@ -147,7 +148,8 @@ public final class ExpandPanelHook {
                             - VolumePanel.lastSidebarRequest < 1500;
                     if (Config.expandPanel && fromSidebar) {
                         Object d = chain.getThisObject();
-                        if (!expanded.getBoolean(d)) {
+                        boolean already = expanded != null && expanded.getBoolean(d);
+                        if (!already) {
                             upd.invoke(d, true, false, true);
                             Log.i("已直接展开完整音量面板");
                         }
@@ -162,6 +164,19 @@ public final class ExpandPanelHook {
         } catch (Throwable t) {
             Log.e("Hook 音量面板 showH 失败", t);
         }
+    }
+
+    /** 沿继承链查找字段（含私有），返回 Field 对象 */
+    private static Field findField(Class<?> type, String name) {
+        for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+            try {
+                Field f = c.getDeclaredField(name);
+                f.setAccessible(true);
+                return f;
+            } catch (NoSuchFieldException ignored) {
+            } catch (Throwable ignored) {}
+        }
+        return null;
     }
 
     /** 沿继承链读字段 */

@@ -6,6 +6,7 @@ import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayDeque;
@@ -17,14 +18,19 @@ import java.util.WeakHashMap;
 import io.github.libxposed.api.XposedInterface;
 
 /**
- * 「直接展开面板」：点击侧边条后，把原生音量面板直接置为展开态。
- * HyperOS4 原生展开入口：onExpandClicked() / volume_expand_button / mExpandButton /
- * VolumeColumn.onclick / 3 参 updateExpandedH 多路回退。
- * 时机：轮询「原生列 mColumns 已初始化」就绪即展开（30ms 一步，上限~500ms 兜底），
- * 避免过早展开导致空转半展开坏窗/卡死，又比固定 400ms 过渡更短。
+ * 「直接展开面板」实验版：复用控制中心「首帧即展开」路径，消除收起→展开过渡。
+ * MODE=1 (A)：捕获 isControlCenterPanel=true 的控制中心控制器实例，侧边条点击直接调它的
+ *             showH(int)，首帧即按展开态布局（零过渡）；实例不可用/调用失败回退 poll 展开。
+ * MODE=2 (B)：在侧边实例 showH 布局前预置 setControlCenterPanel(true)，让首帧即展开；
+ *             show 完成后恢复 false；若首帧未展开回退 poll 展开。
+ * 回退 poll：轮询原生列 mColumns 就绪即展开（30ms 步、上限~500ms），避免过早空转坏窗。
+ * 卡死缓解：看门狗自动收起半展开坏窗 + 长按侧边条强制收起 + 下次点击前 unstick。
  * 安全：异步；每次点击每实例仅一次；仅总开关开+展开开关开+mShowing 且未展开时动作。
  */
 public final class ExpandPanelHook {
+
+    /** 1=A 驱动 CC 实例直开；2=B 侧边实例首帧预置展开 */
+    private static final int MODE = 1;
 
     private static final String TAG = "ExpandPanel";
     private static final String VOL_CLASS = "com.android.systemui.miui.volume.VolumePanelViewController";
@@ -35,12 +41,19 @@ public final class ExpandPanelHook {
     private static final String FACTORY_CLASS = "com.android.systemui.shared.plugins.PluginInstance$PluginFactory";
     private static final int READY_POLL_MS = 30;
     private static final int READY_MAX_ATTEMPT = 16;
+    private static final int RESTORE_MARK_MS = 800;
+    /** 看门狗：展开后此时仍半展开/列空 => 判定坏窗，自动收起缓解卡死 */
+    private static final int WATCHDOG_MS = 1200;
 
     private static volatile boolean sInstalled = false;
     private static XposedInterface sX;
     private static ClassLoader sHost;
     private static final List<ClassLoader> sLoaders = new ArrayList<>();
     private static final Map<Object, Long> sClaimed = new WeakHashMap<>();
+    /** 控制中心控制器实例（isControlCenterPanel=true），首帧即展开 */
+    private static volatile WeakReference<Object> sCc = new WeakReference<>(null);
+    /** 最近一次 showH 的控制器，供看门狗/强制收起定位坏窗 */
+    private static volatile WeakReference<Object> sLast = new WeakReference<>(null);
 
     private ExpandPanelHook() {}
 
@@ -52,7 +65,26 @@ public final class ExpandPanelHook {
         hookFactory(FACTORY_CLASS, "createPluginContext", true);
         hookFactory(FACTORY_CLASS, "createPlugin", false);
         hookProviderGet();
-        Log.i(TAG + ": 已安装插件 loader 捕获 Hook");
+        Log.i(TAG + ": 已安装插件 loader 捕获 Hook MODE=" + MODE);
+    }
+
+    /** A：侧边条点击时尝试直接呼出控制中心实例（首帧展开、零过渡）。成功返回 true。 */
+    public static boolean tryCcDirect() {
+        if (MODE != 1) return false;
+        if (!Config.enabled || !Config.expandPanel) return false;
+        Object cc = sCc.get();
+        if (cc == null) { Log.i(TAG + ": A 无 CC 实例，回退"); return false; }
+        try {
+            Method show = findDeclaredMethod(cc.getClass(), "showH", int.class);
+            if (show == null) { Log.i(TAG + ": A CC 无 showH(int)，回退"); return false; }
+            show.invoke(cc, 0);
+            Log.i(TAG + ": A 已直开 CC 实例 showH(0)");
+            scheduleWatchdog(cc, VolumePanel.lastSidebarRequest);
+            return true;
+        } catch (Throwable t) {
+            Log.e(TAG + ": A 直开 CC 失败，回退", t);
+            return false;
+        }
     }
 
     private static void hookFactory(String className, String method, boolean after) {
@@ -148,27 +180,151 @@ public final class ExpandPanelHook {
                         && m.getParameterTypes()[0] == int.class) { show = m; break; }
             if (show == null) { Log.i(TAG + ": loader 中未找到 showH(int)"); return; }
             sX.hook(show).intercept(chain -> {
+                Object ctrl = chain.getThisObject();
+                boolean pre = false;
+                if (MODE == 2) pre = preMarkIfPending(ctrl);
                 Object r = chain.proceed();
-                try { maybeExpand(chain.getThisObject()); } catch (Throwable ignored) {}
+                try { afterShow(ctrl, pre); } catch (Throwable ignored) {}
                 return r;
             });
             Log.i(TAG + ": 已 Hook showH 于 loader: " + cl);
+            hookInitController(vol);
         } catch (Throwable t) {
             Log.e(TAG + ": Hook showH 失败", t);
         }
     }
 
-    private static void maybeExpand(final Object controller) {
-        // 总开关关闭 = 完全不起作用（含展开路径）
-        if (!Config.enabled || !Config.expandPanel) return;
-        final long req = VolumePanel.lastSidebarRequest;
-        if (req <= 0 || System.currentTimeMillis() - req > 1500) return;
+    /** 捕获控制器实例并记录 isControlCenterPanel，供 A 直开 CC 实例 */
+    private static void hookInitController(Class<?> vol) {
+        try {
+            Method init = null;
+            for (Method m : vol.getDeclaredMethods())
+                if (m.getName().equals("initController") && m.getParameterCount() == 1
+                        && m.getParameterTypes()[0] == boolean.class) { init = m; break; }
+            if (init == null) { Log.i(TAG + ": 未找到 initController(boolean)"); return; }
+            sX.hook(init).intercept(chain -> {
+                Object r = chain.proceed();
+                try {
+                    Object ctrl = chain.getThisObject();
+                    Boolean cc = asBool(getDeclaredField(ctrl, "isControlCenterPanel"));
+                    if (cc != null && cc) {
+                        sCc = new WeakReference<>(ctrl);
+                        Log.i(TAG + ": 捕获 CC 控制器实例");
+                    }
+                } catch (Throwable ignored) {}
+                return r;
+            });
+            Log.i(TAG + ": 已 Hook initController");
+        } catch (Throwable t) {
+            Log.e(TAG + ": Hook initController 失败", t);
+        }
+    }
+
+    private static boolean reqRecent() {
+        long req = VolumePanel.lastSidebarRequest;
+        return req > 0 && System.currentTimeMillis() - req <= 1500;
+    }
+
+    private static boolean claim(Object controller) {
+        long req = VolumePanel.lastSidebarRequest;
         synchronized (sClaimed) {
             Long prev = sClaimed.get(controller);
-            if (prev != null && prev == req) return;
+            if (prev != null && prev == req) return false;
             sClaimed.put(controller, req);
+            return true;
         }
-        scheduleReadyExpand(controller, req, 0);
+    }
+
+    /** B：showH 布局前预置控制中心标记，使首帧即按展开态初始化 */
+    private static boolean preMarkIfPending(Object controller) {
+        if (!Config.enabled || !Config.expandPanel) return false;
+        if (!reqRecent()) return false;
+        if (!claim(controller)) return false;
+        try {
+            Method set = findDeclaredMethod(controller.getClass(), "setControlCenterPanel", boolean.class);
+            if (set == null) return false;
+            set.invoke(controller, true);
+            Log.i(TAG + ": B 已首帧预置 setControlCenterPanel(true)");
+            return true;
+        } catch (Throwable t) {
+            Log.e(TAG + ": B 预置失败", t);
+            return false;
+        }
+    }
+
+    private static void afterShow(Object controller, boolean pre) {
+        sLast = new WeakReference<>(controller);
+        if (pre) {
+            // 首帧预置后仍兜底 poll（若首帧未展开），并在稍后恢复标记以免影响后续原生侧边
+            scheduleReadyExpand(controller, VolumePanel.lastSidebarRequest, 0);
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                try {
+                    Method set = findDeclaredMethod(controller.getClass(), "setControlCenterPanel", boolean.class);
+                    if (set != null) set.invoke(controller, false);
+                } catch (Throwable ignored) {}
+            }, RESTORE_MARK_MS);
+        } else {
+            maybeExpand(controller);
+        }
+        if (reqRecent()) scheduleWatchdog(controller, VolumePanel.lastSidebarRequest);
+    }
+
+    /** 卡死缓解看门狗：此时仍 showing 但未展开/列空 => 半展开坏窗，自动收起清除 */
+    private static void scheduleWatchdog(final Object controller, final long req) {
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (!Config.enabled || !Config.expandPanel) return;
+            if (System.currentTimeMillis() - req > 2500) return;
+            if (isStuck(controller)) {
+                Log.i(TAG + ": 看门狗判定半展开坏窗，自动收起缓解卡死");
+                dismiss(controller);
+            }
+        }, WATCHDOG_MS);
+    }
+
+    private static boolean isStuck(Object controller) {
+        Boolean showing = asBool(getDeclaredField(controller, "mShowing"));
+        Boolean expanded = asBool(getDeclaredField(controller, "mExpanded"));
+        if (showing == null || !showing) return false;
+        return (expanded == null || !expanded) && !columnsReady(controller);
+    }
+
+    /** 下次点击前自动清掉上一次残留的坏窗 */
+    public static void unstickIfStuck() {
+        Object c = sLast.get();
+        if (c != null && isStuck(c)) {
+            Log.i(TAG + ": 点击前清除残留坏窗");
+            dismiss(c);
+        }
+    }
+
+    /** 手动缓解：长按侧边条强制收起所有音量窗（含卡死坏窗） */
+    public static void forceDismiss() {
+        Object a = sLast.get();
+        Object b = sCc.get();
+        if (a != null) dismiss(a);
+        if (b != null && b != a) dismiss(b);
+        Log.i(TAG + ": 已强制收起音量窗(手动缓解)");
+    }
+
+    private static void dismiss(Object controller) {
+        String[] names = {"dismissH", "hideH", "dismiss", "hide"};
+        for (String n : names) {
+            Method m = findDeclaredMethod(controller.getClass(), n);
+            if (m != null) {
+                try { m.invoke(controller); Log.i(TAG + ": 已收起 " + n); return; }
+                catch (Throwable ignored) {}
+            }
+        }
+        // 无无参收起入口时退而求其次：隐藏主视图，避免坏窗覆屏
+        View v = asView(getDeclaredField(controller, "mVolumeView"));
+        if (v != null) v.setVisibility(View.GONE);
+    }
+
+    private static void maybeExpand(final Object controller) {
+        if (!Config.enabled || !Config.expandPanel) return;
+        if (!reqRecent()) return;
+        if (!claim(controller)) return;
+        scheduleReadyExpand(controller, VolumePanel.lastSidebarRequest, 0);
     }
 
     /** 轮询原生列就绪即展开；过早展开会空转坏窗，故等 mColumns 非空 */
@@ -199,7 +355,6 @@ public final class ExpandPanelHook {
             if (expanded != null && expanded) return;
             if (showing != null && !showing) return;
 
-            // 路径1：原生展开点击入口 onExpandClicked()
             Method oc = findDeclaredMethod(controller.getClass(), "onExpandClicked");
             if (oc != null) {
                 oc.invoke(controller);
@@ -209,7 +364,6 @@ public final class ExpandPanelHook {
 
             List<View> roots = collectRoots(controller);
 
-            // 路径2：资源 id volume_expand_button 的视图 performClick
             for (View r : roots) {
                 View btn = findViewByResourceId(r, EXPAND_BUTTON_ID);
                 if (btn != null) {
@@ -219,7 +373,6 @@ public final class ExpandPanelHook {
                 }
             }
 
-            // 路径3：MiuiVolumeDialogView.mExpandButton performClick
             for (View r : roots) {
                 View dv = r.getClass().getName().equals(DIALOG_VIEW_CLASS) ? r : findViewByClass(r, DIALOG_VIEW_CLASS);
                 if (dv != null) {
@@ -232,7 +385,6 @@ public final class ExpandPanelHook {
                 }
             }
 
-            // 路径4：VolumeColumn/MiuiVolumeSeekBar 的 onclick listener
             for (View r : roots) {
                 View seek = findViewByClass(r, COLUMN_CLASS);
                 if (seek == null) seek = findViewByClass(r, SEEK_BAR_CLASS);
@@ -245,7 +397,6 @@ public final class ExpandPanelHook {
                 }
             }
 
-            // 路径5：私有 3 参 updateExpandedH(true,false,false)
             Method m3 = findDeclaredMethod(controller.getClass(), "updateExpandedH",
                     boolean.class, boolean.class, boolean.class);
             if (m3 != null) {
@@ -259,7 +410,6 @@ public final class ExpandPanelHook {
         }
     }
 
-    /** 控制器的 mVolumeView + 所有 View 字段，作为 BFS 根 */
     private static List<View> collectRoots(Object controller) {
         List<View> out = new ArrayList<>();
         View main = asView(getDeclaredField(controller, "mVolumeView"));

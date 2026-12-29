@@ -7,6 +7,7 @@ import android.media.AudioManager;
  * 呼出系统原声音量面板。
  * ADJUST_SAME + FLAG_SHOW_UI：只弹面板、不改变当前音量，
  * 效果与按一次物理音量键完全一致（由 SystemUI 渲染原生音量条）。
+ * 实验 A：优先直开控制中心实例（首帧展开、零过渡），不可用再回退原生呼出。
  */
 public final class VolumePanel {
     private static long lastShown = 0;
@@ -26,9 +27,16 @@ public final class VolumePanel {
         lastShown = now;
 
         try {
+            lastSidebarRequest = System.currentTimeMillis();
+            // 卡死缓解：先清掉上一次残留的半展开坏窗
+            ExpandPanelHook.unstickIfStuck();
+            // 实验 A：直开控制中心实例（首帧即展开）；失败回退原生呼出+poll 展开
+            if (ExpandPanelHook.tryCcDirect()) {
+                Log.i("已直开控制中心展开面板(A)");
+                return;
+            }
             AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
             if (am == null) return;
-            lastSidebarRequest = System.currentTimeMillis();
             // 固定媒体音量通道
             int stream = AudioManager.STREAM_MUSIC;
             am.adjustStreamVolume(stream, AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI);

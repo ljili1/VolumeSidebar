@@ -1,4 +1,4 @@
 plugins {
-    // AGP 8.9.2：支持 compileSdk 36，配套 Gradle 8.11.1（CI 已固定）
-    id 'com.android.application' version '8.9.2' apply false
+    // AGP 8.13.2：支持 Android 17 小版本平台包（android-37.0），配套 Gradle 8.14.3（CI 已固定）
+    id 'com.android.application' version '8.13.2' apply false
 }

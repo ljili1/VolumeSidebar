@@ -19,17 +19,17 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # libxposed 102 要求 compileSdk 37；AGP 8.9.2 不会自动下载新平台，显式安装
+      # Android 17 平台包采用小版本命名（android-37.0），需 AGP 8.13+ 识别
       - name: Install Android platform 37
         run: |
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKM" --licenses >/dev/null 2>&1 || true
-          "$SDKM" "platforms;android-37" "build-tools;37.0.0"
+          "$SDKM" "platforms;android-37.0" "build-tools;37.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.11.1'
+          gradle-version: '8.14.3'
 
       - name: Build APK (fixed signing)
         run: |
@@ -44,6 +44,7 @@ jobs:
         with:
           name: build-log
           path: build.log
+          if-no-files-found: ignore
 
       - name: Upload APK artifact
         if: success()

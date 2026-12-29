@@ -5,7 +5,9 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
@@ -42,7 +44,9 @@ public final class OwnHandle {
     public static void init(Context ctx) {
         if (appCtx != null) return;
         appCtx = ctx.getApplicationContext();
-        // 横竖屏切换时自动显隐（横屏隐藏，默认行为，无开关）
+        // 横竖屏切换时自动显隐（横屏隐藏，默认行为，无开关）。
+        // SystemUI 的应用上下文配置不一定随旋转更新，
+        // 因此用显示旋转监听 + 窗口实际宽高判断，双保险。
         appCtx.registerComponentCallbacks(new ComponentCallbacks() {
             @Override
             public void onConfigurationChanged(Configuration newConfig) {
@@ -52,16 +56,47 @@ public final class OwnHandle {
             @Override
             public void onLowMemory() {}
         });
+        DisplayManager dm = (DisplayManager) appCtx.getSystemService(Context.DISPLAY_SERVICE);
+        if (dm != null) {
+            dm.registerDisplayListener(new DisplayManager.DisplayListener() {
+                @Override
+                public void onDisplayAdded(int displayId) {}
+
+                @Override
+                public void onDisplayRemoved(int displayId) {}
+
+                @Override
+                public void onDisplayChanged(int displayId) {
+                    update();
+                }
+            }, MAIN);
+        }
         update();
+    }
+
+    /** 当前屏幕实际宽高（窗口度量，比 resources 更可靠） */
+    private static int[] screenSize() {
+        try {
+            WindowManager w = (WindowManager) appCtx.getSystemService(Context.WINDOW_SERVICE);
+            Rect b = w.getCurrentWindowMetrics().getBounds();
+            return new int[]{b.width(), b.height()};
+        } catch (Throwable t) {
+            return new int[]{appCtx.getResources().getDisplayMetrics().widthPixels,
+                    appCtx.getResources().getDisplayMetrics().heightPixels};
+        }
+    }
+
+    /** 以当前窗口实际宽高判断竖屏 */
+    private static boolean isPortrait() {
+        int[] s = screenSize();
+        return s[1] >= s[0];
     }
 
     /** 按当前配置显示/隐藏自绘侧边条；横屏时始终隐藏 */
     public static void update() {
         if (appCtx == null) return;
         MAIN.post(() -> {
-            boolean portrait = appCtx.getResources().getConfiguration().orientation
-                    == Configuration.ORIENTATION_PORTRAIT;
-            boolean want = Config.enabled && Config.showHandle && portrait;
+            boolean want = Config.enabled && Config.showHandle && isPortrait();
             if (want) {
                 ensureAdded();
                 if (root != null) {
@@ -98,8 +133,8 @@ public final class OwnHandle {
                             | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                     PixelFormat.TRANSLUCENT);
             lp.gravity = Gravity.TOP | Gravity.START;
-            int sw = c.getResources().getDisplayMetrics().widthPixels;
-            int sh = c.getResources().getDisplayMetrics().heightPixels;
+            int[] s = screenSize();
+            int sw = s[0], sh = s[1];
             lp.x = sw - winW;          // 默认右缘
             lp.y = sh / 2 - winH / 2;  // 垂直居中
             // 恢复上次保存的位置（贴边侧 + 高度比例，适配任意分辨率）
@@ -173,8 +208,8 @@ public final class OwnHandle {
     /** 贴最近的左/右边缘并限制在屏幕内，同时持久化位置 */
     private static void snapToEdge() {
         try {
-            int sw = appCtx.getResources().getDisplayMetrics().widthPixels;
-            int sh = appCtx.getResources().getDisplayMetrics().heightPixels;
+            int[] s = screenSize();
+            int sw = s[0], sh = s[1];
             boolean right = lp.x + lp.width / 2 >= sw / 2;
             lp.x = right ? sw - lp.width : 0;
             lp.y = Math.max(0, Math.min(lp.y, sh - lp.height));

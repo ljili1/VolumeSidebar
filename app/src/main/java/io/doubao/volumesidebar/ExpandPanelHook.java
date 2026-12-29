@@ -30,7 +30,7 @@ import io.github.libxposed.api.XposedInterface;
 public final class ExpandPanelHook {
 
     /** 1=A 驱动 CC 实例直开；2=B 侧边实例首帧预置展开 */
-    private static final int MODE = 1;
+    private static final int MODE = 2;
 
     private static final String TAG = "ExpandPanel";
     private static final String VOL_CLASS = "com.android.systemui.miui.volume.VolumePanelViewController";

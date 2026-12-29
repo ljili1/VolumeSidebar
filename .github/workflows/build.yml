@@ -19,8 +19,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # ubuntu-latest 镜像已预装 Android SDK 并接受许可，
-      # 缺失的 platform 由 AGP 自动下载，无需额外 setup-android
+      # libxposed 102 要求 compileSdk 37；AGP 8.9.2 不会自动下载新平台，显式安装
+      - name: Install Android platform 37
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses >/dev/null 2>&1 || true
+          "$SDKM" "platforms;android-37" "build-tools;37.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4

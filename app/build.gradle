@@ -12,6 +12,7 @@ if (!ksFile.exists() && ksB64.exists()) {
 android {
     namespace 'io.doubao.volumesidebar'
     compileSdk 37      // libxposed api/service 102.0.0 要求 minCompileSdk=37
+    buildToolsVersion '37.0.0'
 
     defaultConfig {
         applicationId "io.doubao.volumesidebar"

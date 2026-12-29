@@ -18,15 +18,9 @@ import io.github.libxposed.api.XposedInterface;
 
 /**
  * 「直接展开面板」：点击侧边条后，把原生音量面板直接置为展开态。
- *
- * HyperOS4 真实结构（参考 HyperStar/SoundMan 成熟实现）：
- *   - 控制器 com.android.systemui.miui.volume.VolumePanelViewController（插件 loader）；
- *   - 展开按钮 mExpandButton 在视图 MiuiVolumeDialogView 上（不在控制器上）；
- *   - 或走 MiuiVolumeSeekBar.mSeekBarOnclickListener.onClick() 触发原生展开。
- * 本类从控制器 mVolumeView 向下 BFS 找到上述视图再触发，避免在控制器上找错对象。
- *
- * 安全约束：异步 postDelayed 执行（不在 showH 内同步改窗口）；每次点击每实例仅一次；
- * 仅在 mShowing 且未展开时动作。
+ * HyperOS4：展开按钮 mExpandButton 在视图 MiuiVolumeDialogView 上（不在控制器上），
+ * 或走 MiuiVolumeSeekBar.mSeekBarOnclickListener.onClick()。从控制器 mVolumeView 向下 BFS 找视图触发。
+ * 安全：异步 postDelayed；每次点击每实例仅一次；仅 mShowing 且未展开时动作。
  */
 public final class ExpandPanelHook {
 
@@ -37,27 +31,31 @@ public final class ExpandPanelHook {
     private static final String FACTORY_CLASS = "com.android.systemui.shared.plugins.PluginInstance$PluginFactory";
 
     private static volatile boolean sInstalled = false;
+    private static XposedInterface sX;
+    private static ClassLoader sHost;
     private static final List<ClassLoader> sLoaders = new ArrayList<>();
     private static final Map<Object, Long> sClaimed = new WeakHashMap<>();
 
     private ExpandPanelHook() {}
 
-    public static synchronized void install(XposedInterface x) {
+    public static synchronized void install(XposedInterface x, ClassLoader hostLoader) {
         if (sInstalled) return;
         sInstalled = true;
-        hookFactory(x, FACTORY_CLASS, "createPluginContext", true);
-        hookFactory(x, FACTORY_CLASS, "createPlugin", false);
-        hookProviderGet(x);
-        Log.i(TAG, "已安装插件 loader 捕获 Hook");
+        sX = x;
+        sHost = hostLoader;
+        hookFactory(FACTORY_CLASS, "createPluginContext", true);
+        hookFactory(FACTORY_CLASS, "createPlugin", false);
+        hookProviderGet();
+        Log.i(TAG + ": 已安装插件 loader 捕获 Hook");
     }
 
-    private static void hookFactory(XposedInterface x, String className, String method, boolean after) {
+    private static void hookFactory(String className, String method, boolean after) {
         try {
-            Class<?> clazz = Class.forName(className, false, ExpandPanelHook.class.getClassLoader());
+            Class<?> clazz = Class.forName(className, false, sHost);
             Method target = null;
             for (Method m : clazz.getDeclaredMethods())
                 if (m.getName().equals(method)) { target = m; break; }
-            if (target == null) { Log.i(TAG, "未找到方法 " + className + "." + method); return; }
+            if (target == null) { Log.i(TAG + ": 未找到方法 " + className + "." + method); return; }
             XposedInterface.Hooker hooker = chain -> {
                 if (after) {
                     Object result = chain.proceed();
@@ -81,14 +79,14 @@ public final class ExpandPanelHook {
                     return chain.proceed();
                 }
             };
-            x.hook(target).intercept(hooker);
-            Log.i(TAG, "已 Hook 插件工厂 " + method);
+            sX.hook(target).intercept(hooker);
+            Log.i(TAG + ": 已 Hook 插件工厂 " + method);
         } catch (Throwable t) {
-            Log.e(TAG, "Hook 插件工厂 " + method + " 失败", t);
+            Log.e(TAG + ": Hook 插件工厂 " + method + " 失败", t);
         }
     }
 
-    private static void hookProviderGet(XposedInterface x) {
+    private static void hookProviderGet() {
         String[] candidates = {
                 "com.android.systemui.shared.plugins.PluginInstance$Factory$$ExternalSyntheticLambda0",
                 "com.android.systemui.shared.plugins.PluginInstance$Factory$$ExternalSyntheticLambda1",
@@ -96,16 +94,16 @@ public final class ExpandPanelHook {
         };
         for (String cn : candidates) {
             try {
-                Class<?> clazz = Class.forName(cn, false, ExpandPanelHook.class.getClassLoader());
+                Class<?> clazz = Class.forName(cn, false, sHost);
                 for (Method m : clazz.getDeclaredMethods()) {
                     if (!m.getName().equals("get") || m.getParameterCount() != 0) continue;
                     if (m.getReturnType() != ClassLoader.class) continue;
-                    x.hook(m).intercept(chain -> {
+                    sX.hook(m).intercept(chain -> {
                         Object r = chain.proceed();
                         if (r instanceof ClassLoader) considerLoader((ClassLoader) r);
                         return r;
                     });
-                    Log.i(TAG, "已 Hook 供应商 get: " + cn);
+                    Log.i(TAG + ": 已 Hook 供应商 get: " + cn);
                 }
             } catch (Throwable ignored) {}
         }
@@ -131,7 +129,7 @@ public final class ExpandPanelHook {
             }
             sLoaders.add(cl);
         }
-        Log.i(TAG, "捕获到含音量面板的插件 loader: " + cl);
+        Log.i(TAG + ": 捕获到含音量面板的插件 loader: " + cl);
         tryHookShow(cl);
     }
 
@@ -142,15 +140,15 @@ public final class ExpandPanelHook {
             for (Method m : vol.getDeclaredMethods())
                 if (m.getName().equals("showH") && m.getParameterCount() == 1
                         && m.getParameterTypes()[0] == int.class) { show = m; break; }
-            if (show == null) { Log.i(TAG, "loader 中未找到 showH(int)"); return; }
-            App.xposed().hook(show).intercept(chain -> {
+            if (show == null) { Log.i(TAG + ": loader 中未找到 showH(int)"); return; }
+            sX.hook(show).intercept(chain -> {
                 Object r = chain.proceed();
                 try { maybeExpand(chain.getThisObject()); } catch (Throwable ignored) {}
                 return r;
             });
-            Log.i(TAG, "已 Hook showH 于 loader: " + cl);
+            Log.i(TAG + ": 已 Hook showH 于 loader: " + cl);
         } catch (Throwable t) {
-            Log.e(TAG, "Hook showH 失败", t);
+            Log.e(TAG + ": Hook showH 失败", t);
         }
     }
 
@@ -163,7 +161,6 @@ public final class ExpandPanelHook {
             if (prev != null && prev == req) return;
             sClaimed.put(controller, req);
         }
-        // 异步 + 延迟：等原生收起面板布局/列 reparent 完成后再展开，避免半展开坏窗口
         new Handler(Looper.getMainLooper()).postDelayed(() -> expand(controller), 400);
     }
 
@@ -177,41 +174,38 @@ public final class ExpandPanelHook {
             View root = asView(getDeclaredField(controller, "mVolumeView"));
             if (root == null) root = findFieldView(controller);
 
-            // 路径1：MiuiVolumeDialogView.mExpandButton.performClick()
             View dialogView = (root != null && root.getClass().getName().equals(DIALOG_VIEW_CLASS))
                     ? root : findViewByClass(root, DIALOG_VIEW_CLASS);
             if (dialogView != null) {
                 View btn = asView(getDeclaredField(dialogView, "mExpandButton"));
                 if (btn != null) {
                     btn.performClick();
-                    Log.i(TAG, "已直接展开(dialogView.mExpandButton)");
+                    Log.i(TAG + ": 已直接展开(dialogView.mExpandButton)");
                     return;
                 }
             }
 
-            // 路径2：MiuiVolumeSeekBar.mSeekBarOnclickListener.onClick()
             View seek = findViewByClass(root, SEEK_BAR_CLASS);
             if (seek == null) seek = findFieldViewOfClass(controller, SEEK_BAR_CLASS);
             if (seek != null) {
                 Object listener = getDeclaredField(seek, "mSeekBarOnclickListener");
                 if (listener != null && invokeOnClick(listener, seek)) {
-                    Log.i(TAG, "已直接展开(seekBar.onclick)");
+                    Log.i(TAG + ": 已直接展开(seekBar.onclick)");
                     return;
                 }
             }
 
-            // 路径3：私有 3 参 updateExpandedH(true,false,false)
             Method m3 = findDeclaredMethod(controller.getClass(), "updateExpandedH",
                     boolean.class, boolean.class, boolean.class);
             if (m3 != null) {
                 m3.invoke(controller, true, false, false);
-                Log.i(TAG, "已直接展开(3参)");
+                Log.i(TAG + ": 已直接展开(3参)");
                 return;
             }
-            Log.i(TAG, "无可用展开入口 root=" + (root == null ? "null" : root.getClass().getSimpleName())
+            Log.i(TAG + ": 无可用展开入口 root=" + (root == null ? "null" : root.getClass().getSimpleName())
                     + " dialog=" + (dialogView != null) + " seek=" + (seek != null));
         } catch (Throwable t) {
-            Log.e(TAG, "展开音量面板失败", t);
+            Log.e(TAG + ": 展开音量面板失败", t);
         }
     }
 

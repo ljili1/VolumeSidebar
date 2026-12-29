@@ -11,12 +11,12 @@ if (!ksFile.exists() && ksB64.exists()) {
 
 android {
     namespace 'io.doubao.volumesidebar'
-    compileSdk 36
+    compileSdk 37      // libxposed api/service 102.0.0 要求 minCompileSdk=37
 
     defaultConfig {
         applicationId "io.doubao.volumesidebar"
         minSdk 33          // HyperOS 1.0 = Android 13；OS4 = Android 17 可直接运行
-        targetSdk 36
+        targetSdk 37
         versionCode 7
         versionName "1.6"
     }
@@ -43,6 +43,13 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // 确保现代 libxposed 声明文件（META-INF/xposed/*）打进 APK
+    packaging {
+        resources {
+            merges += "META-INF/xposed/*"
+        }
     }
 }
 

@@ -28,9 +28,21 @@ jobs:
           gradle-version: '8.11.1'
 
       - name: Build APK (fixed signing)
-        run: gradle assembleRelease --no-daemon
+        run: |
+          gradle assembleRelease --no-daemon --stacktrace > build.log 2>&1
+          code=$?
+          tail -n 150 build.log
+          exit $code
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
 
       - name: Upload APK artifact
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: VolumeSidebar-apk

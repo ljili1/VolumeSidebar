@@ -22,9 +22,8 @@ import io.github.libxposed.api.XposedModule;
  *   旧：com.android.systemui.miui.volume.MiuiVolumeDialogImpl
  *   新：com.android.systemui.miui.volume.VolumePanelViewController
  *
- * 展开走原生路径：异步模拟点击 mExpandButton（等价用户点展开箭头），
- * 回退为 2 参 updateExpandedH(true,false)（forceUpdate=false，与原生一致）。
- * 不直接强改 3 参 forceUpdate=true，避免绕过列初始化留下半展开坏窗口。
+ * 展开优先模拟点击原生 mExpandButton；回退 2 参 / 3 参 updateExpandedH
+ * （forceUpdate=false，与原生一致）。延迟 400ms 等列布局完成，避免半展开坏窗口。
  * 每个实例对同一次侧边条点击只展开一次，且面板已 dismiss 不再碰。
  */
 public final class ExpandPanelHook {
@@ -140,10 +139,16 @@ public final class ExpandPanelHook {
         if (dialog == null) return;
         try {
             Method showH = dialog.getDeclaredMethod("showH", int.class);
-            // 原生展开 = 点击 mExpandButton → 2 参 updateExpandedH(true,false)（forceUpdate=false）
+            // 原生展开 = 点击 mExpandButton → updateExpandedH(true,false)（forceUpdate=false）
             Method upd2 = null;
             try {
                 upd2 = dialog.getMethod("updateExpandedH", boolean.class, boolean.class);
+            } catch (Throwable ignored) {}
+            Method upd3 = null;
+            try {
+                upd3 = dialog.getDeclaredMethod("updateExpandedH",
+                        boolean.class, boolean.class, boolean.class);
+                upd3.setAccessible(true);
             } catch (Throwable ignored) {}
             Field expanded = findField(dialog, "mExpanded");
             Field btnField = findField(dialog, "mExpandButton");
@@ -152,6 +157,7 @@ public final class ExpandPanelHook {
             // 每个面板实例对同一次侧边条点击只展开一次，阻断 showH↔展开 的重入死循环
             Map<Object, Long> expandedForRequest = new WeakHashMap<>();
             final Method expand2 = upd2;
+            final Method expand3 = upd3;
             mod.hook(showH).intercept(chain -> {
                 Object result = chain.proceed();
                 try {
@@ -162,24 +168,33 @@ public final class ExpandPanelHook {
                         Long done = expandedForRequest.get(d);
                         if (done == null || done != req) {
                             expandedForRequest.put(d, req);
-                            // 异步投递到主循环：等 showH 调用栈返回、面板布局完成后再展开
-                            main.post(() -> {
+                            // 延迟到面板列布局完成后再展开，避免半展开坏窗口
+                            main.postDelayed(() -> {
                                 try {
                                     boolean already = expanded != null && expanded.getBoolean(d);
-                                    if (already) return;
-                                    // 面板已 dismiss 就不再碰，避免留下坏窗口
-                                    if (showingField != null && !showingField.getBoolean(d)) return;
+                                    boolean showing = showingField == null
+                                            || showingField.getBoolean(d);
                                     View btn = btnField != null ? (View) btnField.get(d) : null;
+                                    Log.i("展开检查 already=" + already + " showing=" + showing
+                                            + " btn=" + (btn != null)
+                                            + " expand2=" + (expand2 != null)
+                                            + " expand3=" + (expand3 != null));
+                                    if (already || !showing) return;
                                     if (btn != null && btn.performClick()) {
                                         Log.i("已点击原生展开按钮，展开完整音量面板");
                                     } else if (expand2 != null) {
                                         expand2.invoke(d, true, false);
-                                        Log.i("已直接展开完整音量面板");
+                                        Log.i("已直接展开完整音量面板(2参)");
+                                    } else if (expand3 != null) {
+                                        expand3.invoke(d, true, false, false);
+                                        Log.i("已直接展开完整音量面板(3参)");
+                                    } else {
+                                        Log.i("无可用展开入口");
                                     }
                                 } catch (Throwable t) {
                                     Log.e("展开音量面板失败", t);
                                 }
-                            });
+                            }, 400);
                         }
                     }
                 } catch (Throwable t) {

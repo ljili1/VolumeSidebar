@@ -2,22 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application
+        android:name=".App"
         android:label="VolumeSidebar"
+        android:description="@string/module_description"
         android:allowBackup="false"
         android:theme="@android:style/Theme.Material.Light">
-
-        <meta-data
-            android:name="xposedmodule"
-            android:value="true" />
-        <meta-data
-            android:name="xposeddescription"
-            android:value="屏幕边缘自绘侧边条，点击呼出原生媒体音量面板" />
-        <meta-data
-            android:name="xposedminversion"
-            android:value="82" />
-        <meta-data
-            android:name="xposedscope"
-            android:resource="@array/xposed_scope" />
 
         <!-- 设置页：默认无桌面图标，从 LSPosed 模块列表点击本模块进入。
              MAIN + INFO：不出现在桌面，但 getLaunchIntentForPackage 可解析 -->

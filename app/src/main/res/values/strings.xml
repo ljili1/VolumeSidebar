@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="module_description">屏幕边缘自绘侧边条，点击呼出原生媒体音量面板</string>
+</resources>

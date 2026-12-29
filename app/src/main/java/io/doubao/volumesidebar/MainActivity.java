@@ -2,7 +2,6 @@ package io.doubao.volumesidebar;
 
 import android.app.Activity;
 import android.content.ComponentName;
-import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -12,32 +11,24 @@ import android.widget.LinearLayout;
 import android.widget.Switch;
 import android.widget.TextView;
 
+import io.github.libxposed.service.XposedService;
+
 /**
  * 模块设置页（极简）：状态 + 三个开关。
  * 默认无桌面图标，从 LSPosed 模块列表进入。
+ * 激活状态与配置读写均通过框架服务（XposedService）远程配置完成。
  */
-public class MainActivity extends Activity {
+public class MainActivity extends Activity implements App.ServiceStateListener {
     private static final String ALIAS = "io.doubao.volumesidebar.Launcher";
-    private static final String HOST = "com.miui.securitycenter";
 
-    /** 被 Xposed Hook：模块生效时返回 true */
-    private boolean moduleActive() {
-        return false;
-    }
-
-    @SuppressWarnings("deprecation")
-    private SharedPreferences openPrefs() {
-        try {
-            return getSharedPreferences("settings", MODE_WORLD_READABLE);
-        } catch (SecurityException e) {
-            return getSharedPreferences("settings", MODE_PRIVATE);
-        }
-    }
+    private TextView status;
+    private Switch swEnabled;
+    private Switch swHandle;
+    private SharedPreferences prefs;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        SharedPreferences prefs = openPrefs();
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -50,35 +41,64 @@ public class MainActivity extends Activity {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         root.addView(title);
 
-        TextView status = new TextView(this);
-        boolean active = moduleActive();
-        status.setText(active ? "● 模块已激活" : "○ 模块未激活");
-        status.setTextColor(active ? Color.parseColor("#2E7D32") : Color.parseColor("#C62828"));
+        status = new TextView(this);
         status.setPadding(0, pad / 2, 0, pad);
         root.addView(status);
 
-        root.addView(makeConfigSwitch("模块总开关", prefs, "enabled", true));
-        root.addView(makeConfigSwitch("显示侧边条", prefs, "show_handle", true));
+        swEnabled = makeSwitch("模块总开关");
+        swHandle = makeSwitch("显示侧边条");
+        root.addView(swEnabled);
+        root.addView(swHandle);
         root.addView(makeIconSwitch());
 
         setContentView(root);
-
-        // 打开页面即同步开关状态到宿主（宿主重启后恢复配置）
-        sendConfig(prefs);
+        showState(null);
     }
 
-    private Switch makeConfigSwitch(String label, SharedPreferences prefs,
-                                    String key, boolean def) {
+    @Override
+    protected void onStart() {
+        super.onStart();
+        App.addServiceStateListener(this, true);
+    }
+
+    @Override
+    protected void onStop() {
+        App.removeServiceStateListener(this);
+        super.onStop();
+    }
+
+    @Override
+    public void onServiceStateChanged(XposedService service) {
+        runOnUiThread(() -> showState(service));
+    }
+
+    /** 框架服务已连接 = 模块已激活；配置经远程 prefs 读写，自动同步到宿主 */
+    private void showState(XposedService service) {
+        boolean active = service != null;
+        status.setText(active ? "● 模块已激活" : "○ 模块未激活");
+        status.setTextColor(active ? Color.parseColor("#2E7D32") : Color.parseColor("#C62828"));
+
+        prefs = active ? service.getRemotePreferences("settings") : null;
+        swEnabled.setOnCheckedChangeListener(null);
+        swHandle.setOnCheckedChangeListener(null);
+        swEnabled.setEnabled(active);
+        swHandle.setEnabled(active);
+        if (active) {
+            swEnabled.setChecked(prefs.getBoolean("enabled", true));
+            swHandle.setChecked(prefs.getBoolean("show_handle", true));
+            swEnabled.setOnCheckedChangeListener((v, c) ->
+                    prefs.edit().putBoolean("enabled", c).apply());
+            swHandle.setOnCheckedChangeListener((v, c) ->
+                    prefs.edit().putBoolean("show_handle", c).apply());
+        }
+    }
+
+    private Switch makeSwitch(String label) {
         Switch s = new Switch(this);
         s.setText(label);
         s.setTextSize(16);
-        s.setChecked(prefs.getBoolean(key, def));
         int vpad = (int) (12 * getResources().getDisplayMetrics().density);
         s.setPadding(0, vpad, 0, vpad);
-        s.setOnCheckedChangeListener((v, checked) -> {
-            prefs.edit().putBoolean(key, checked).apply();
-            sendConfig(prefs);
-        });
         return s;
     }
 
@@ -99,16 +119,5 @@ public class MainActivity extends Activity {
                         : PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                 PackageManager.DONT_KILL_APP));
         return s;
-    }
-
-    /** 把当前配置广播给宿主进程，即时生效 */
-    private void sendConfig(SharedPreferences prefs) {
-        try {
-            Intent i = new Intent(OwnHandle.ACTION_CONFIG);
-            i.setPackage(HOST);
-            i.putExtra("enabled", prefs.getBoolean("enabled", true));
-            i.putExtra("show_handle", prefs.getBoolean("show_handle", true));
-            sendBroadcast(i);
-        } catch (Throwable ignored) {}
     }
 }

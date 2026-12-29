@@ -1,10 +1,7 @@
 package io.doubao.volumesidebar;
 
-import android.content.BroadcastReceiver;
 import android.content.ComponentCallbacks;
 import android.content.Context;
-import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.PixelFormat;
@@ -20,13 +17,11 @@ import android.widget.FrameLayout;
 /**
  * 模块自绘侧边条。
  * 系统设为「侧滑停顿」模式时原生侧边条窗口不创建，
- * 因此模块开启时自行在手机管家进程添加一根边缘小条：
+ * 因此模块开启时自行在 SystemUI（常驻进程，清后台不杀）添加一根边缘小条：
  * 点击 → 呼出媒体音量面板；可拖动（松手自动贴边）；横屏自动隐藏；
- * 位置持久化，重启不重置；模块关闭 / 隐藏开关关闭 → 小条消失，系统交互零影响。
+ * 模块关闭 / 隐藏开关关闭 → 小条消失，系统交互零影响。
  */
 public final class OwnHandle {
-    public static final String ACTION_CONFIG = "io.doubao.volumesidebar.SET_CONFIG";
-
     // 位置持久化：存宿主进程私有 prefs，记「贴边侧 + 高度比例」，
     // 宿主重启 / 手机重启 / 分辨率变化均不丢失、不乱飘
     private static final String PREFS = "volume_sidebar_handle";
@@ -43,11 +38,10 @@ public final class OwnHandle {
 
     private OwnHandle() {}
 
-    /** 只在手机管家主进程调用一次 */
+    /** 只在 SystemUI 主进程调用一次 */
     public static void init(Context ctx) {
         if (appCtx != null) return;
         appCtx = ctx.getApplicationContext();
-        registerConfigReceiver();
         // 横竖屏切换时自动显隐（横屏隐藏，默认行为，无开关）
         appCtx.registerComponentCallbacks(new ComponentCallbacks() {
             @Override
@@ -59,28 +53,6 @@ public final class OwnHandle {
             public void onLowMemory() {}
         });
         update();
-    }
-
-    /** 接收设置页开关广播，即时生效 */
-    private static void registerConfigReceiver() {
-        BroadcastReceiver receiver = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                if (intent.hasExtra("enabled")) {
-                    Config.enabled = intent.getBooleanExtra("enabled", true);
-                }
-                if (intent.hasExtra("show_handle")) {
-                    Config.showHandle = intent.getBooleanExtra("show_handle", true);
-                }
-                Log.i("配置已即时更新: enabled=" + Config.enabled
-                        + " showHandle=" + Config.showHandle);
-                update();
-            }
-        };
-        // minSdk 33：跨应用接收必须显式 EXPORTED
-        appCtx.registerReceiver(receiver, new IntentFilter(ACTION_CONFIG),
-                Context.RECEIVER_EXPORTED);
-        Log.i("配置广播已注册");
     }
 
     /** 按当前配置显示/隐藏自绘侧边条；横屏时始终隐藏 */
@@ -148,7 +120,7 @@ public final class OwnHandle {
             attachTouch();
             wm.addView(root, lp);
             added = true;
-            Log.i("已添加模块自绘侧边条（可拖动，点击呼出媒体音量面板，位置持久化）");
+            Log.i("已添加模块自绘侧边条（右缘中部，可拖动，点击呼出媒体音量面板）");
         } catch (Throwable t) {
             Log.e("添加自绘侧边条失败", t);
         }

@@ -17,8 +17,8 @@ android {
         applicationId "io.doubao.volumesidebar"
         minSdk 33          // HyperOS 1.0 = Android 13；OS4 = Android 17 可直接运行
         targetSdk 36
-        versionCode 6
-        versionName "1.5"
+        versionCode 7
+        versionName "1.6"
     }
 
     signingConfigs {
@@ -47,6 +47,8 @@ android {
 }
 
 dependencies {
-    // Xposed API 只在编译期使用，运行时由 LSPosed 提供
-    compileOnly 'de.robv.android.xposed:api:82'
+    // libxposed 现代 API（102）：编译期使用，运行时由框架提供
+    compileOnly 'io.github.libxposed:api:102.0.0'
+    // 框架服务通信库：模块 App 内绑定 XposedService（激活状态 + 远程配置）
+    implementation 'io.github.libxposed:service:102.0.0'
 }

@@ -56,6 +56,21 @@ jobs:
           name: VolumeSidebar-apk
           path: app/build/outputs/apk/release/app-release.apk
 
+      # 提交信息含 [pre] 时，把当前构建发布为 v1.9.8 预发布
+      - name: Publish v1.9.8 prerelease (on [pre])
+        if: success() && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[pre]')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.9.8
+          name: v1.9.8 (pre-release)
+          prerelease: true
+          make_latest: false
+          body: |
+            v1.9.8 预发布：「直接展开面板」首次实机可用版本。
+            展开走原生 onExpandClicked() / volume_expand_button 等多路回退；
+            含隐藏即移除窗口、总开关守卫等合规加固；固定签名可覆盖安装。
+          files: app/build/outputs/apk/release/app-release.apk
+
       # 每次 main 构建成功发布到 latest 预发布（免登录稳定下载链接）
       - name: Prepare release asset
         if: success() && github.ref == 'refs/heads/main'

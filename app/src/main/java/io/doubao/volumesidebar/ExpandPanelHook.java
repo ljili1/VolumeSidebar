@@ -18,17 +18,14 @@ import java.util.WeakHashMap;
 import io.github.libxposed.api.XposedInterface;
 
 /**
- * 「直接展开面板」：复用「首帧即展开」消除收起→展开过渡。
- * A：尝试直开控制中心实例(showH)，仅当确认真正 showing+expanded 才算成功，否则回退原生呼出。
- * B：侧边实例 showH 布局前置展开态(mExpanded=true + updateExpandedH)，首帧即展开、零过渡；
- *    不再碰 setControlCenterPanel（CC 模式会破坏侧边展开）；仅列已就绪才前置，避免空转坏窗。
- * 回退 poll：轮询原生列 mColumns 就绪即展开（30ms 步、上限~500ms）。
+ * 「直接展开面板」：首帧前置展开态尝试零过渡；不生效则回退经证实的 ~400ms 后 onExpandClicked（保证能展开）。
+ * 教训：mColumns 开机即非空，不是 show 就绪信号；~30ms 调 onExpandClicked 会空操作不展开。
  * 卡死缓解：看门狗自动收起半展开坏窗 + 长按侧边条强制收起 + 下次点击前 unstick。
  * 安全：异步；每次点击每实例仅一次；仅总开关开+展开开关开+mShowing 且未展开时动作。
  */
 public final class ExpandPanelHook {
 
-    /** 1=A 驱动 CC 实例直开；2=B 侧边实例首帧前置展开 */
+    /** 1=A 驱动 CC 实例直开(已证伪)；2=B 侧边实例首帧前置展开 */
     private static final int MODE = 2;
 
     private static final String TAG = "ExpandPanel";
@@ -39,7 +36,8 @@ public final class ExpandPanelHook {
     private static final String EXPAND_BUTTON_ID = "volume_expand_button";
     private static final String FACTORY_CLASS = "com.android.systemui.shared.plugins.PluginInstance$PluginFactory";
     private static final int READY_POLL_MS = 30;
-    private static final int READY_MAX_ATTEMPT = 16;
+    /** 回退展开时机：~400ms（13*30），对话框布局完成后 onExpandClicked 才生效（v1.9.8 实证） */
+    private static final int READY_FALLBACK_ATTEMPT = 13;
     /** 看门狗：展开后此时仍半展开/列空 => 判定坏窗，自动收起缓解卡死 */
     private static final int WATCHDOG_MS = 1200;
 
@@ -48,9 +46,7 @@ public final class ExpandPanelHook {
     private static ClassLoader sHost;
     private static final List<ClassLoader> sLoaders = new ArrayList<>();
     private static final Map<Object, Long> sClaimed = new WeakHashMap<>();
-    /** 控制中心控制器实例（isControlCenterPanel=true） */
     private static volatile WeakReference<Object> sCc = new WeakReference<>(null);
-    /** 最近一次 showH 的控制器，供看门狗/强制收起定位坏窗 */
     private static volatile WeakReference<Object> sLast = new WeakReference<>(null);
 
     private ExpandPanelHook() {}
@@ -64,30 +60,6 @@ public final class ExpandPanelHook {
         hookFactory(FACTORY_CLASS, "createPlugin", false);
         hookProviderGet();
         Log.i(TAG + ": 已安装插件 loader 捕获 Hook MODE=" + MODE);
-    }
-
-    /** A：尝试直开控制中心实例；仅当确认真正 showing+expanded 才算成功，否则回退原生呼出 */
-    public static boolean tryCcDirect() {
-        if (!Config.enabled || !Config.expandPanel) return false;
-        Object cc = sCc.get();
-        if (cc == null) { Log.i(TAG + ": A 无 CC 实例，回退"); return false; }
-        try {
-            Method show = findDeclaredMethod(cc.getClass(), "showH", int.class);
-            if (show == null) { Log.i(TAG + ": A CC 无 showH(int)，回退"); return false; }
-            show.invoke(cc, 0);
-            Boolean showing = asBool(getDeclaredField(cc, "mShowing"));
-            Boolean expanded = asBool(getDeclaredField(cc, "mExpanded"));
-            Log.i(TAG + ": A CC showH 后 showing=" + showing + " expanded=" + expanded);
-            if (showing == null || !showing || expanded == null || !expanded) {
-                Log.i(TAG + ": A CC 未真正显示展开，回退原生");
-                return false;
-            }
-            scheduleWatchdog(cc, VolumePanel.lastSidebarRequest);
-            return true;
-        } catch (Throwable t) {
-            Log.e(TAG + ": A 直开 CC 失败，回退", t);
-            return false;
-        }
     }
 
     private static void hookFactory(String className, String method, boolean after) {
@@ -197,7 +169,6 @@ public final class ExpandPanelHook {
         }
     }
 
-    /** 捕获控制器实例并记录 isControlCenterPanel，供 A 直开 CC 实例 */
     private static void hookInitController(Class<?> vol) {
         try {
             Method init = null;
@@ -238,13 +209,12 @@ public final class ExpandPanelHook {
         }
     }
 
-    /** B：showH 布局前置展开态（mExpanded=true + updateExpandedH），首帧即展开、零过渡。
-     *  不再碰 setControlCenterPanel（CC 模式会破坏侧边展开）。仅列已就绪才前置，避免空转坏窗。 */
+    /** B：showH 布局前置展开态（mExpanded=true + updateExpandedH），尝试首帧即展开零过渡。
+     *  不碰 setControlCenterPanel（CC 模式破坏侧边展开）。若 showH 重置展开态则回退 400ms。 */
     private static boolean preExpandIfPending(Object controller) {
         if (!Config.enabled || !Config.expandPanel) return false;
         if (!reqRecent()) return false;
         if (!claim(controller)) return false;
-        if (!columnsReady(controller)) { Log.i(TAG + ": B 列未就绪，跳过前置"); return false; }
         try {
             setField(controller, "mExpanded", Boolean.TRUE);
             Method m3 = findDeclaredMethod(controller.getClass(), "updateExpandedH",
@@ -267,8 +237,12 @@ public final class ExpandPanelHook {
     private static void afterShow(Object controller, boolean pre) {
         sLast = new WeakReference<>(controller);
         if (pre) {
-            // 首帧前置后仍兜底 poll（若首帧未展开）
-            scheduleReadyExpand(controller, VolumePanel.lastSidebarRequest, 0);
+            Boolean expanded = asBool(getDeclaredField(controller, "mExpanded"));
+            if (expanded != null && expanded) {
+                Log.i(TAG + ": B 首帧前置生效，零过渡");
+            } else {
+                scheduleReadyExpand(controller, VolumePanel.lastSidebarRequest, 0);
+            }
         } else {
             maybeExpand(controller);
         }
@@ -294,7 +268,6 @@ public final class ExpandPanelHook {
         return (expanded == null || !expanded) && !columnsReady(controller);
     }
 
-    /** 下次点击前自动清掉上一次残留的坏窗 */
     public static void unstickIfStuck() {
         Object c = sLast.get();
         if (c != null && isStuck(c)) {
@@ -303,7 +276,6 @@ public final class ExpandPanelHook {
         }
     }
 
-    /** 手动缓解：长按侧边条强制收起所有音量窗（含卡死坏窗） */
     public static void forceDismiss() {
         Object a = sLast.get();
         Object b = sCc.get();
@@ -321,7 +293,6 @@ public final class ExpandPanelHook {
                 catch (Throwable ignored) {}
             }
         }
-        // 无无参收起入口时退而求其次：隐藏主视图，避免坏窗覆屏
         View v = asView(getDeclaredField(controller, "mVolumeView"));
         if (v != null) v.setVisibility(View.GONE);
     }
@@ -333,13 +304,13 @@ public final class ExpandPanelHook {
         scheduleReadyExpand(controller, VolumePanel.lastSidebarRequest, 0);
     }
 
-    /** 轮询原生列就绪即展开；过早展开会空转坏窗，故等 mColumns 非空 */
+    /** 回退展开：等到 ~400ms（布局完成）再 onExpandClicked；过早会空操作不展开 */
     private static void scheduleReadyExpand(final Object controller, final long req, final int attempt) {
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
             if (!Config.enabled || !Config.expandPanel) return;
             if (System.currentTimeMillis() - req > 1500) return;
-            if (columnsReady(controller) || attempt >= READY_MAX_ATTEMPT) {
-                Log.i(TAG + ": 列就绪/超时 attempt=" + attempt);
+            if (attempt >= READY_FALLBACK_ATTEMPT) {
+                Log.i(TAG + ": 回退展开时机 attempt=" + attempt);
                 expand(controller);
             } else {
                 scheduleReadyExpand(controller, req, attempt + 1);

@@ -18,8 +18,8 @@ android {
         applicationId "io.doubao.volumesidebar"
         minSdk 33
         targetSdk 37
-        versionCode 24
-        versionName "1.9.14"
+        versionCode 25
+        versionName "1.9.15"
     }
 
     signingConfigs {

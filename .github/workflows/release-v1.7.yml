@@ -39,15 +39,13 @@ jobs:
       - name: Rename asset
         run: cp app/build/outputs/apk/release/app-release.apk VolumeSidebar-v1.7.apk
 
-      - name: Publish v1.7 prerelease
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.7
-          target_commitish: 60f8e6a7dabd77ef5d771b4d5cf6049765cf16db
-          name: v1.7 (stable)
-          prerelease: true
-          body: |
-            v1.7 稳定版（不含「直接展开」功能）。
-            自绘侧边条 + 点击呼出原生媒体音量面板；横屏自动隐藏、位置记忆、
-            SystemUI 常驻进程、固定签名可覆盖安装。
-          files: VolumeSidebar-v1.7.apk
+      - name: Publish v1.7 prerelease (gh CLI)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create v1.7 VolumeSidebar-v1.7.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --prerelease --latest=false \
+            --title "v1.7 (stable)" \
+            --notes "v1.7 稳定版（不含「直接展开」功能）：自绘侧边条 + 点击呼出原生媒体音量面板；横屏自动隐藏、位置记忆、SystemUI 常驻、固定签名可覆盖安装。" \
+            --target 60f8e6a7dabd77ef5d771b4d5cf6049765cf16db

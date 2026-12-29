@@ -24,7 +24,8 @@ import io.github.libxposed.api.XposedInterface;
  *   3) MiuiVolumeDialogView.mExpandButton performClick()；
  *   4) VolumeColumn/MiuiVolumeSeekBar.mSeekBarOnclickListener.onClick()；
  *   5) 私有 3 参 updateExpandedH(true,false,false)。
- * 安全：异步 postDelayed；每次点击每实例仅一次；仅总开关开+展开开关开+mShowing 且未展开时动作。
+ * 安全：异步 post（show 后立即下一主线程消息，收起态来不及完整呈现，过渡最小）；
+ * 每次点击每实例仅一次；仅总开关开+展开开关开+mShowing 且未展开时动作。
  */
 public final class ExpandPanelHook {
 
@@ -168,7 +169,8 @@ public final class ExpandPanelHook {
             if (prev != null && prev == req) return;
             sClaimed.put(controller, req);
         }
-        new Handler(Looper.getMainLooper()).postDelayed(() -> expand(controller), 400);
+        // show 后立即（下一主线程消息）展开：收起态来不及完整呈现，过渡最小，接近直开
+        new Handler(Looper.getMainLooper()).post(() -> expand(controller));
     }
 
     private static void expand(Object controller) {

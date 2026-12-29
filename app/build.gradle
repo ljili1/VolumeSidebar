@@ -1,43 +1,47 @@
 plugins {
-    id 'com.android.application'
+    id 'com.android.application' version '8.13.2'
 }
 
-// 固定签名：仓库内保存 base64 密钥库，构建时解码为 jks（本地与 CI 通用）
-def ksFile = rootProject.file("keystore/volumesidebar.jks")
-def ksB64 = rootProject.file("keystore/volumesidebar.jks.b64")
-if (!ksFile.exists() && ksB64.exists()) {
-    ksFile.bytes = ksB64.text.trim().decodeBase64()
+// 固定签名：从仓库内 base64 还原 keystore，CI 与本地统一签名，覆盖安装不丢配置
+def ksB64File = rootProject.file("keystore/volumesidebar.jks.b64")
+def ksFile = null
+if (ksB64File.exists()) {
+    ksFile = new File(rootProject.buildDir, "volumesidebar.jks")
+    ksFile.parentFile.mkdirs()
+    ksFile.bytes = Base64.decoder.decode(ksB64File.text.trim())
 }
 
 android {
     namespace 'io.doubao.volumesidebar'
-    compileSdk 37      // libxposed api/service 102.0.0 要求 minCompileSdk=37
+    compileSdk 37
     buildToolsVersion '37.0.0'
 
     defaultConfig {
         applicationId "io.doubao.volumesidebar"
-        minSdk 33          // HyperOS 1.0 = Android 13；OS4 = Android 17 可直接运行
+        minSdk 33
         targetSdk 37
-        versionCode 14
-        versionName "1.9.4"
+        versionCode 15
+        versionName "1.9.5"
     }
 
     signingConfigs {
         fixed {
-            storeFile ksFile
-            storePassword "volumesidebar"
-            keyAlias "volumesidebar"
-            keyPassword "volumesidebar"
+            if (ksFile != null) {
+                storeFile ksFile
+                storePassword "volumesidebar"
+                keyAlias "volumesidebar"
+                keyPassword "volumesidebar"
+            }
         }
     }
 
     buildTypes {
-        debug {
-            signingConfig signingConfigs.fixed
-        }
         release {
             minifyEnabled false
-            signingConfig signingConfigs.fixed
+            if (ksFile != null) signingConfig signingConfigs.fixed
+        }
+        debug {
+            if (ksFile != null) signingConfig signingConfigs.fixed
         }
     }
 
@@ -46,17 +50,14 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
-    // 确保现代 libxposed 声明文件（META-INF/xposed/*）打进 APK
     packaging {
         resources {
-            merges += "META-INF/xposed/*"
+            excludes += ['META-INF/xposed/**']
         }
     }
 }
 
 dependencies {
-    // libxposed 现代 API（102）：编译期使用，运行时由框架提供
     compileOnly 'io.github.libxposed:api:102.0.0'
-    // 框架服务通信库：模块 App 内绑定 XposedService（激活状态 + 远程配置）
     implementation 'io.github.libxposed:service:102.0.0'
 }
